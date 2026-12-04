@@ -1,0 +1,423 @@
+package com.andblink.displayoffset.ui
+
+import android.app.ActivityOptions
+import android.content.Intent
+import android.hardware.display.DisplayManager
+import android.os.Bundle
+import android.view.Choreographer
+import android.view.Display
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.View
+import android.widget.AdapterView
+import android.widget.ArrayAdapter
+import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import com.andblink.displayoffset.AndBlinkApplication
+import com.andblink.displayoffset.R
+import com.andblink.displayoffset.databinding.ActivityMainBinding
+import com.andblink.displayoffset.input.OffsetCommand
+import com.andblink.displayoffset.input.OffsetInputController
+import com.andblink.displayoffset.shizuku.ShizukuConnectionState
+import com.andblink.displayoffset.shizuku.ShizukuSessionManager
+import com.andblink.displayoffset.state.OffsetStore
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * Phone companion dashboard for AndBlink:
+ * - Manages Shizuku permissions & UserService status
+ * - Auto-detects plugged-in USB-C Display Glasses
+ * - Starts/stops the shifted OpenGL output on the glasses (or Local Preview)
+ * - Listens to physical keyboard hotkeys & Bluetooth controllers even while phone UI has focus
+ */
+class MainActivity : AppCompatActivity() {
+
+    private lateinit var binding: ActivityMainBinding
+    private lateinit var offsetStore: OffsetStore
+    private lateinit var shizukuManager: ShizukuSessionManager
+    private lateinit var displayManager: DisplayManager
+
+    private val inputController = OffsetInputController()
+    private var detectedGlassesDisplay: Display? = null
+
+    private var stickVx = 0f
+    private var stickVy = 0f
+    private var lastFrameNanos = 0L
+    private var tickerRunning = false
+
+    private val stickFrameCallback = object : Choreographer.FrameCallback {
+        override fun doFrame(frameTimeNanos: Long) {
+            if (stickVx == 0f && stickVy == 0f) {
+                tickerRunning = false
+                lastFrameNanos = 0L
+                return
+            }
+            if (lastFrameNanos != 0L) {
+                val dtSec = ((frameTimeNanos - lastFrameNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
+                offsetStore.nudge(stickVx * dtSec, stickVy * dtSec)
+            }
+            lastFrameNanos = frameTimeNanos
+            Choreographer.getInstance().postFrameCallback(this)
+        }
+    }
+
+    private val resolutionPresets = listOf(
+        Triple("1920 × 1080 (200 dpi)", 1920 to 1080, 200),
+        Triple("1920 × 1080 (160 dpi — Desktop Dense)", 1920 to 1080, 160),
+        Triple("1600 × 900 (180 dpi)", 1600 to 900, 180),
+        Triple("1280 × 720 (160 dpi)", 1280 to 720, 160)
+    )
+
+    private val displayListener = object : DisplayManager.DisplayListener {
+        override fun onDisplayAdded(displayId: Int) = refreshConnectedDisplays()
+        override fun onDisplayRemoved(displayId: Int) = refreshConnectedDisplays()
+        override fun onDisplayChanged(displayId: Int) = refreshConnectedDisplays()
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        binding = ActivityMainBinding.inflate(layoutInflater)
+        setContentView(binding.root)
+
+        val app = application as AndBlinkApplication
+        offsetStore = app.offsetStore
+        shizukuManager = app.shizukuManager
+        displayManager = getSystemService(DisplayManager::class.java)
+
+        setupControls()
+        observeState()
+        refreshConnectedDisplays()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        displayManager.registerDisplayListener(displayListener, null)
+        shizukuManager.refreshState()
+        refreshConnectedDisplays()
+    }
+
+    override fun onStop() {
+        displayManager.unregisterDisplayListener(displayListener)
+        stickVx = 0f
+        stickVy = 0f
+        tickerRunning = false
+        Choreographer.getInstance().removeFrameCallback(stickFrameCallback)
+        super.onStop()
+    }
+
+    private fun setupControls() {
+        binding.btnShizukuAction.setOnClickListener {
+            shizukuManager.requestPermission()
+        }
+        binding.btnRefreshShizuku.setOnClickListener {
+            shizukuManager.refreshState()
+        }
+
+        // Resolution spinner
+        val labels = resolutionPresets.map { it.first }
+        binding.spinnerResolution.adapter = ArrayAdapter(
+            this,
+            android.R.layout.simple_spinner_dropdown_item,
+            labels
+        )
+        val cur = offsetStore.current
+        val initialIdx = resolutionPresets.indexOfFirst {
+            it.second.first == cur.virtualWidth &&
+                it.second.second == cur.virtualHeight &&
+                it.third == cur.virtualDpi
+        }.takeIf { it >= 0 } ?: 0
+        binding.spinnerResolution.setSelection(initialIdx)
+        binding.switchDecorations.isChecked = cur.showSystemDecorations
+
+        binding.spinnerResolution.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                val (_, size, dpi) = resolutionPresets[position]
+                offsetStore.setVirtualDisplayConfig(
+                    width = size.first,
+                    height = size.second,
+                    dpi = dpi,
+                    showSystemDecorations = binding.switchDecorations.isChecked
+                )
+            }
+
+            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+        }
+
+        binding.switchDecorations.setOnCheckedChangeListener { _, isChecked ->
+            val s = offsetStore.current
+            offsetStore.setVirtualDisplayConfig(s.virtualWidth, s.virtualHeight, s.virtualDpi, isChecked)
+        }
+
+        // Session launch buttons
+        binding.btnStartGlasses.setOnClickListener {
+            startOnGlasses()
+        }
+        binding.btnStartPreview.setOnClickListener {
+            startLocalPreview()
+        }
+        binding.btnStopSession.setOnClickListener {
+            lifecycleScope.launch(Dispatchers.IO) {
+                shizukuManager.destroyVirtualDisplay()
+                withContext(Dispatchers.Main) {
+                    offsetStore.setActiveSession(-1, -1)
+                    Toast.makeText(this@MainActivity, "Virtual display stopped", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+
+        // Fallback on-screen nudge buttons
+        binding.btnNudgeLeft.setOnClickListener { offsetStore.nudge(-offsetStore.current.stepPx, 0f) }
+        binding.btnNudgeRight.setOnClickListener { offsetStore.nudge(offsetStore.current.stepPx, 0f) }
+        binding.btnNudgeUp.setOnClickListener { offsetStore.nudge(0f, -offsetStore.current.stepPx) }
+        binding.btnNudgeDown.setOnClickListener { offsetStore.nudge(0f, offsetStore.current.stepPx) }
+        binding.btnResetOffset.setOnClickListener { offsetStore.resetOffset() }
+
+        binding.btnToggleLock.setOnClickListener { offsetStore.toggleOffsetLock() }
+        binding.btnToggleGuides.setOnClickListener { offsetStore.toggleGuides() }
+
+        // Preset buttons (click = recall, long click = save)
+        val presetButtons = listOf(
+            1 to binding.btnPreset1,
+            2 to binding.btnPreset2,
+            3 to binding.btnPreset3,
+            4 to binding.btnPreset4
+        )
+        presetButtons.forEach { (slot, button) ->
+            button.setOnClickListener {
+                val p = offsetStore.recallPreset(slot)
+                if (p != null) {
+                    Toast.makeText(
+                        this,
+                        "Loaded P$slot (${p.offsetX.toInt()}, ${p.offsetY.toInt()})",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+            button.setOnLongClickListener {
+                val p = offsetStore.savePreset(slot)
+                if (p != null) {
+                    Toast.makeText(
+                        this,
+                        "Saved P$slot (${p.offsetX.toInt()}, ${p.offsetY.toInt()})",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+                true
+            }
+        }
+
+        // Launch apps onto the Virtual Desktop
+        binding.btnLaunchDesktopHome.setOnClickListener {
+            val vdId = offsetStore.current.activeVirtualDisplayId
+            if (vdId < 0) {
+                Toast.makeText(this, "Start a Virtual Display session first", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            lifecycleScope.launch(Dispatchers.IO) {
+                shizukuManager.launchHomeOnDisplay(vdId)
+            }
+        }
+        binding.btnLaunchAppPicker.setOnClickListener {
+            showAppPickerDialog()
+        }
+    }
+
+    private fun observeState() {
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                launch {
+                    shizukuManager.status.collect { status ->
+                        binding.txtShizukuStatus.text = status.detail
+                        val colorRes = when (status.connectionState) {
+                            ShizukuConnectionState.CONNECTED -> R.color.accent_green
+                            ShizukuConnectionState.BINDING -> R.color.accent_cyan
+                            ShizukuConnectionState.PERMISSION_REQUIRED -> R.color.accent_amber
+                            ShizukuConnectionState.NOT_RUNNING -> R.color.accent_red
+                        }
+                        binding.txtShizukuStatus.setTextColor(ContextCompat.getColor(this@MainActivity, colorRes))
+                        val ready = status.connectionState == ShizukuConnectionState.CONNECTED
+                        binding.btnStartGlasses.isEnabled = ready && detectedGlassesDisplay != null
+                        binding.btnStartPreview.isEnabled = ready
+                    }
+                }
+
+                launch {
+                    offsetStore.state.collect { s ->
+                        binding.txtOffsetReadout.text =
+                            "X: ${s.offsetX.toInt()} px   Y: ${s.offsetY.toInt()} px   Scale: ${(s.scale * 100).toInt()}%"
+                        binding.txtModeFlags.text =
+                            "Offset-Lock: ${if (s.offsetLockMode) "ON (panning)" else "OFF (pass-through)"}  |  Guides: ${if (s.showGuides) "ON" else "OFF"}"
+                        binding.txtSessionStatus.text = if (s.activeVirtualDisplayId >= 0) {
+                            val target = if (s.targetGlassesDisplayId >= 0) {
+                                "Glasses Display #${s.targetGlassesDisplayId}"
+                            } else {
+                                "Local Preview"
+                            }
+                            "Session: Active Virtual Desktop #${s.activeVirtualDisplayId} → $target"
+                        } else {
+                            "Session: Inactive"
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun refreshConnectedDisplays() {
+        val activeVirtualId = offsetStore.current.activeVirtualDisplayId
+        val externalDisplays = displayManager.displays.filter { d ->
+            d.displayId != Display.DEFAULT_DISPLAY && d.displayId != activeVirtualId
+        }
+
+        val glasses = externalDisplays.firstOrNull()
+        detectedGlassesDisplay = glasses
+
+        if (glasses != null) {
+            val mode = glasses.mode
+            binding.txtExternalDisplay.text =
+                "Detected: ${glasses.name} (Display #${glasses.displayId}, ${mode.physicalWidth}×${mode.physicalHeight} @ ${mode.refreshRate.toInt()} Hz)"
+            binding.txtExternalDisplay.setTextColor(ContextCompat.getColor(this, R.color.accent_green))
+        } else {
+            binding.txtExternalDisplay.text =
+                "No external Display Glasses detected. Plug in USB-C DP Alt glasses or use Local Preview."
+            binding.txtExternalDisplay.setTextColor(ContextCompat.getColor(this, R.color.text_secondary))
+        }
+
+        val shizukuReady = shizukuManager.status.value.connectionState == ShizukuConnectionState.CONNECTED
+        binding.btnStartGlasses.isEnabled = shizukuReady && glasses != null
+    }
+
+    private fun startOnGlasses() {
+        val glasses = detectedGlassesDisplay
+        if (glasses == null) {
+            Toast.makeText(this, "Plug in your Display Glasses first", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val intent = GlassesOutputActivity.createIntent(
+            context = this,
+            targetDisplayId = glasses.displayId,
+            fitToViewport = false
+        )
+        val options = ActivityOptions.makeBasic().apply {
+            launchDisplayId = glasses.displayId
+        }
+        try {
+            startActivity(intent, options.toBundle())
+        } catch (t: Throwable) {
+            Toast.makeText(this, "Failed to launch on glasses: ${t.message}", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun startLocalPreview() {
+        val intent = GlassesOutputActivity.createIntent(
+            context = this,
+            targetDisplayId = -1,
+            fitToViewport = true
+        )
+        startActivity(intent)
+    }
+
+    private fun showAppPickerDialog() {
+        val vdId = offsetStore.current.activeVirtualDisplayId
+        if (vdId < 0) {
+            Toast.makeText(this, "Start a Virtual Display session first", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        lifecycleScope.launch(Dispatchers.IO) {
+            val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+            val resolved = packageManager.queryIntentActivities(launcherIntent, 0)
+                .filter { it.activityInfo.packageName != packageName }
+                .map { info ->
+                    val label = info.loadLabel(packageManager).toString()
+                    label to info.activityInfo.packageName
+                }
+                .distinctBy { it.second }
+                .sortedBy { it.first.lowercase() }
+
+            withContext(Dispatchers.Main) {
+                val labels = resolved.map { it.first }.toTypedArray()
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle("Launch App on Virtual Desktop #$vdId")
+                    .setItems(labels) { _, which ->
+                        val pkg = resolved[which].second
+                        lifecycleScope.launch(Dispatchers.IO) {
+                            val ok = shizukuManager.launchPackageOnDisplay(pkg, vdId)
+                            withContext(Dispatchers.Main) {
+                                if (!ok) {
+                                    Toast.makeText(
+                                        this@MainActivity,
+                                        "Could not launch $pkg on display #$vdId",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            }
+                        }
+                    }
+                    .setNegativeButton("Cancel", null)
+                    .show()
+            }
+        }
+    }
+
+    // Intercept keyboard hotkeys & Bluetooth controller buttons even while phone UI has focus
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val s = offsetStore.current
+        val result = inputController.handleKeyEvent(
+            event = event,
+            stepPx = s.stepPx,
+            coarseStepPx = s.coarseStepPx,
+            offsetLockMode = s.offsetLockMode
+        )
+        if (result.consumed) {
+            result.command?.let { applyOffsetCommand(it) }
+            return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean {
+        val s = offsetStore.current
+        val commands = inputController.handleJoystickMotion(
+            event = ev,
+            stepPx = s.stepPx,
+            coarseStepPx = s.coarseStepPx,
+            stickSpeedPxPerSec = s.stickSpeedPxPerSec,
+            offsetLockMode = s.offsetLockMode
+        )
+        if (commands.isNotEmpty()) {
+            commands.forEach { applyOffsetCommand(it) }
+            return true
+        }
+        return super.dispatchGenericMotionEvent(ev)
+    }
+
+    private fun applyOffsetCommand(command: OffsetCommand) {
+        when (command) {
+            is OffsetCommand.Nudge -> offsetStore.nudge(command.dx, command.dy)
+            OffsetCommand.Reset -> offsetStore.resetOffset()
+            is OffsetCommand.AdjustScale -> offsetStore.adjustScale(command.delta)
+            is OffsetCommand.RecallPreset -> offsetStore.recallPreset(command.slot)
+            is OffsetCommand.SavePreset -> offsetStore.savePreset(command.slot)
+            OffsetCommand.ToggleGuides -> offsetStore.toggleGuides()
+            OffsetCommand.ToggleOffsetLock -> offsetStore.toggleOffsetLock()
+            is OffsetCommand.ContinuousVelocity -> {
+                stickVx = command.vxPxPerSec
+                stickVy = command.vyPxPerSec
+                if ((stickVx != 0f || stickVy != 0f) && !tickerRunning) {
+                    tickerRunning = true
+                    lastFrameNanos = 0L
+                    Choreographer.getInstance().postFrameCallback(stickFrameCallback)
+                }
+            }
+        }
+    }
+}
+

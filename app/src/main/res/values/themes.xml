@@ -1,0 +1,18 @@
+<resources>
+    <style name="Theme.AndBlink" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="colorPrimary">@color/accent_cyan</item>
+        <item name="colorSecondary">@color/accent_green</item>
+        <item name="android:windowBackground">@color/surface_bg</item>
+        <item name="android:statusBarColor">@color/surface_bg</item>
+        <item name="android:navigationBarColor">@color/surface_bg</item>
+    </style>
+
+    <style name="Theme.AndBlink.GlassesFullscreen" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="android:windowBackground">@color/pure_black</item>
+        <item name="android:windowFullscreen">true</item>
+        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+        <item name="android:statusBarColor">@color/pure_black</item>
+        <item name="android:navigationBarColor">@color/pure_black</item>
+    </style>
+</resources>
+

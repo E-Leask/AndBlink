@@ -1,0 +1,87 @@
+# AndBlink — Android Desktop Mode Display Offset for Display Glasses
+
+AndBlink creates an independent Android Desktop Mode session inside a privileged `VirtualDisplay` (via **Shizuku**, no root required), shifts its pixels in real time with an **OpenGL ES** renderer onto your connected **Display Glasses**, and remaps mouse, touch, and keyboard input back into the shifted virtual desktop.
+
+Pixels pushed off-screen are clipped cleanly and exposed borders render as pure `#000000` black (turning micro-OLED pixels completely off/transparent on birdbath & waveguide AR/display glasses).
+
+---
+
+## Architecture
+
+```
+Android Desktop Mode (VirtualDisplay V, created via Shizuku UserService)
+    │  zero-copy GPU Surface / BufferQueue across Binder
+    ▼
+OffsetGLRenderer (OpenGL ES 2.0 GL_TEXTURE_EXTERNAL_OES)
+    │  shifts quad by (offsetX, offsetY) px + optional scale over #000000 black
+    ▼
+GlassesOutputActivity (immersive fullscreen on physical Display Glasses G)
+    │  captures keyboard hotkeys & Bluetooth controller inputs
+    │  remaps mouse/hover/scroll/touch (G → V) via InputCoordinateMapper
+    ▼
+Shizuku DisplayOffsetUserService (UID 2000 shell / UID 0 root)
+    └─ InputManagerGlobal.injectInputEvent(..., targetDisplayId = V)
+```
+
+### Key Components
+- **`shizuku/DisplayOffsetUserService.kt` & `HiddenApiBridge.kt`** — Runs as a Shizuku `UserService` with a UID-aware `ShellContextWrapper` (`com.android.shell` for ADB UID 2000). Uses a 4-tier progressive `VirtualDisplay` flag fallback so Android 15/16/17 devices with stricter `ADD_TRUSTED_DISPLAY` policies degrade gracefully instead of crashing.
+- **`gl/OffsetGLRenderer.kt`** — Zero-copy external OES `SurfaceTexture` renderer using `RENDERMODE_WHEN_DIRTY` (1-frame turnaround, minimal idle GPU usage) and a toggleable cyan/amber alignment border.
+- **`input/InputCoordinateMapper.kt`** — Single source of truth for the rendered desktop rectangle so visual pixels and injected mouse/touch clicks stay 1:1 aligned at any offset or zoom.
+- **`input/OffsetInputController.kt`** — Physical keyboard hotkey and Bluetooth controller/gamepad translator (discrete stepping, quadratic-curve analog stick panning, preset recall/save, and Offset-Lock mode).
+- **`ui/MainActivity.kt` & `ui/GlassesOutputActivity.kt`** — Phone companion dashboard (Shizuku status, automatic external display detection, Local Preview mode, quick app launcher into the virtual desktop) + fullscreen glasses output host.
+
+---
+
+## Controls
+
+### Physical Keyboard Hotkeys
+| Shortcut | Action |
+|---|---|
+| `Ctrl + Alt + Arrow Keys` | Nudge desktop ±24 px |
+| `Ctrl + Alt + Shift + Arrow Keys` | Coarse jump ±96 px |
+| `Ctrl + Alt + 0` or `Ctrl + Alt + Home` | Reset offset to `(0, 0)` and `100%` scale |
+| `Ctrl + Alt + 1..4` | Recall saved offset preset 1–4 |
+| `Ctrl + Alt + Shift + 1..4` | Save current offset to preset 1–4 |
+| `Ctrl + Alt + [` / `]` | Scale −5% / +5% |
+| `Ctrl + Alt + G` | Toggle border alignment guides |
+| `Ctrl + Alt + P` | Toggle **Offset-Lock** (bare arrows pan directly) |
+
+### Bluetooth Gamepad / Controller
+| Input | Action |
+|---|---|
+| Hold `L1` + Left/Right Analog Stick | Smooth continuous panning (hold `R1` for 2.2× speed) |
+| Hold `L1` + D-Pad | Discrete pixel nudge (hold `R1` for coarse step) |
+| Hold `L1` + `A / B / X / Y` | Recall presets 1 / 2 / 3 / 4 |
+| Hold `L1` + `L3` or `Start` | Reset offset to `(0, 0)` |
+| `Select` / `Back` | Toggle **Offset-Lock** (sticks/D-pad pan without holding `L1`) |
+
+---
+
+## Phone Setup (Android 15–17, No Root)
+
+1. **Install & start Shizuku** (via Wireless Debugging in Android Developer Options).
+2. In **Developer Options** on the phone, enable:
+   - *Enable freeform windows on secondary display* (if present)
+   - *Force desktop mode* / *Enable desktop experience features* (on Android 16/17)
+3. Build and install AndBlink:
+   ```powershell
+   .\gradlew.bat assembleDebug
+   adb install -r app\build\outputs\apk\debug\app-debug.apk
+   ```
+4. Open **AndBlink Display Offset**, tap **Grant / Connect Shizuku**, and plug in your USB-C Display Glasses (or tap **Local Preview** to test directly on the phone screen first).
+5. Tap **Start on Glasses**, then use keyboard hotkeys, a paired Bluetooth controller, or the **Pick App…** launcher on your phone to open apps inside the offset desktop.
+
+---
+
+## Building & Testing
+
+```powershell
+# Run unit tests (coordinate math + hotkey/controller translation)
+.\gradlew.bat testDebugUnitTest
+
+# Build debug APK
+.\gradlew.bat assembleDebug
+```
+
+> **Note on DRM / Protected Video:** Because Android enforces `FLAG_SECURE` on virtual display buffers, DRM-protected streaming apps (Netflix, Disney+, etc.) will render black inside any software `VirtualDisplay`. Normal desktop apps, browsers, terminals, productivity apps, and games work normally.
+

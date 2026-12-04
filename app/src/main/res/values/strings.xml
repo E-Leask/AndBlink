@@ -1,0 +1,9 @@
+<resources>
+    <string name="app_name">AndBlink Display Offset</string>
+    <string name="shizuku_status_checking">Checking Shizuku…</string>
+    <string name="shizuku_status_missing">Shizuku not running. Start Shizuku via Wireless ADB.</string>
+    <string name="shizuku_status_unauthorized">Shizuku running — permission required.</string>
+    <string name="shizuku_status_ready">Shizuku ready (bound to privileged service)</string>
+    <string name="shizuku_status_binding">Connecting to Shizuku UserService…</string>
+</resources>
+
