@@ -8,6 +8,8 @@ Pixels pushed off-screen are clipped cleanly and exposed borders render as pure 
 
 ## Architecture
 
+> See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for full GitHub-rendered Mermaid class, component, and sequence diagrams.
+
 ```
 Android Desktop Mode (VirtualDisplay V, created via Shizuku UserService)
     │  zero-copy GPU Surface / BufferQueue across Binder
@@ -59,7 +61,11 @@ Shizuku DisplayOffsetUserService (UID 2000 shell / UID 0 root)
 
 ## Phone Setup (Android 15–17, No Root)
 
-1. **Install & start Shizuku** (via Wireless Debugging in Android Developer Options).
+1. **Install & start Shizuku** (via Wireless Debugging in Android Developer Options, or over USB using the command shown in the Shizuku app):
+   ```powershell
+   # Portable USB start command for Shizuku v13.5+ (resolves the randomized /data/app path automatically)
+   adb shell sh -c '"$(dirname "$(pm path moe.shizuku.privileged.api | sed s/package://)")/lib/arm64/libshizuku.so"'
+   ```
 2. In **Developer Options** on the phone, enable:
    - *Enable freeform windows on secondary display* (if present)
    - *Force desktop mode* / *Enable desktop experience features* (on Android 16/17)

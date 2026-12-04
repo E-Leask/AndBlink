@@ -135,38 +135,37 @@ class DisplayOffsetUserService : IDisplayOffsetService.Stub {
     override fun launchPackageOnDisplay(packageName: String?, targetDisplayId: Int): Boolean {
         if (packageName.isNullOrBlank() || targetDisplayId < 0) return false
         return try {
-            val shellCtx = ShellContextWrapper(context)
-            val launchIntent = shellCtx.packageManager.getLaunchIntentForPackage(packageName)
-                ?: return runAmStartFallback(packageName, targetDisplayId)
-            launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
-            val options = ActivityOptions.makeBasic().apply {
-                launchDisplayId = targetDisplayId
+            val resolved = ShellContextWrapper(context).packageManager
+                .getLaunchIntentForPackage(packageName)?.component
+            if (resolved != null) {
+                val proc = Runtime.getRuntime().exec(
+                    arrayOf(
+                        "am", "start",
+                        "--display", targetDisplayId.toString(),
+                        "-n", resolved.flattenToShortString()
+                    )
+                )
+                return proc.waitFor() == 0
             }
-            shellCtx.startActivity(launchIntent, options.toBundle())
-            true
+            val proc = Runtime.getRuntime().exec(
+                arrayOf(
+                    "cmd", "activity", "start-activity",
+                    "--display", targetDisplayId.toString(),
+                    "-a", Intent.ACTION_MAIN,
+                    "-c", Intent.CATEGORY_LAUNCHER,
+                    packageName
+                )
+            )
+            proc.waitFor() == 0
         } catch (t: Throwable) {
-            Log.w(TAG, "Direct startActivity failed for $packageName, falling back to cmd/am: ${t.message}")
-            runAmStartFallback(packageName, targetDisplayId)
+            Log.e(TAG, "launchPackageOnDisplay failed for $packageName on display=$targetDisplayId", t)
+            false
         }
     }
 
     override fun launchHomeOnDisplay(targetDisplayId: Int): Boolean {
         if (targetDisplayId < 0) return false
         return try {
-            // Try secondary home category first (Desktop Mode / secondary display launcher), then standard HOME.
-            val secondaryHome = Intent(Intent.ACTION_MAIN).apply {
-                addCategory(Intent.CATEGORY_SECONDARY_HOME)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            val options = ActivityOptions.makeBasic().apply {
-                launchDisplayId = targetDisplayId
-            }
-            val shellCtx = ShellContextWrapper(context)
-            if (secondaryHome.resolveActivity(shellCtx.packageManager) != null) {
-                shellCtx.startActivity(secondaryHome, options.toBundle())
-                return true
-            }
-
             val proc = Runtime.getRuntime().exec(
                 arrayOf(
                     "am", "start",
@@ -178,35 +177,6 @@ class DisplayOffsetUserService : IDisplayOffsetService.Stub {
             proc.waitFor() == 0
         } catch (t: Throwable) {
             Log.e(TAG, "launchHomeOnDisplay failed for display=$targetDisplayId", t)
-            false
-        }
-    }
-
-    private fun runAmStartFallback(packageName: String, targetDisplayId: Int): Boolean {
-        return try {
-            val proc = Runtime.getRuntime().exec(
-                arrayOf(
-                    "monkey", "-p", packageName,
-                    "-c", Intent.CATEGORY_LAUNCHER, "1"
-                )
-            )
-            // Prefer `cmd activity start-activity` when we can resolve component
-            val resolved = ShellContextWrapper(context).packageManager
-                .getLaunchIntentForPackage(packageName)?.component
-            if (resolved != null) {
-                proc.destroy()
-                val startProc = Runtime.getRuntime().exec(
-                    arrayOf(
-                        "am", "start",
-                        "--display", targetDisplayId.toString(),
-                        "-n", resolved.flattenToShortString()
-                    )
-                )
-                return startProc.waitFor() == 0
-            }
-            proc.waitFor() == 0
-        } catch (t: Throwable) {
-            Log.e(TAG, "runAmStartFallback failed", t)
             false
         }
     }
