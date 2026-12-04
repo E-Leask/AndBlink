@@ -83,11 +83,11 @@ The app has two surfaces: the **Phone Companion Dashboard** (`MainActivity`, org
 
 **Purpose:** Detect connected USB-C Display Glasses, configure the virtual desktop, and start/stop the offset session.
 
-#### External Display Detection
-- Subscribes to `DisplayManager.DisplayListener` while `MainActivity` is active.
-- Filters out `Display.DEFAULT_DISPLAY` (phone screen) and AndBlink's own `activeVirtualDisplayId`.
+#### External Display Detection & Connection Flow (Agreed)
+- **Android System Prompt:** When Display Glasses are connected over USB-C DP Alt Mode, the user **must select `Desktop`** (never `Cancel`; `Mirror` is not supported for independent glasses output). Once verified, the user can enable Android's *"Don't ask again"* preference for the glasses.
+- **Display Scanning:** Subscribes to `DisplayManager.DisplayListener` while `MainActivity` is active, filtering out `Display.DEFAULT_DISPLAY` (phone screen) and AndBlink's own `activeVirtualDisplayId`.
 - When an external physical display is detected, displays its name, display ID, native resolution, and refresh rate in green and enables **Start on Glasses**.
-- When no external display is connected, displays a hint to plug in USB-C DP Alt glasses or use **Local Preview**, and disables **Start on Glasses**.
+- When no external display is connected, displays inline guidance (*"Plug in USB-C Display Glasses and choose **Desktop** on Android's prompt, or use Local Preview"*) and disables **Start on Glasses**.
 
 #### Configuration Controls
 - **Resolution & DPI Selector:** Chooses virtual desktop size and density:
@@ -98,7 +98,7 @@ The app has two surfaces: the **Phone Companion Dashboard** (`MainActivity`, org
 - **Desktop UI Switch (`showSystemDecorations`):** Requests Android's Desktop Mode taskbar/system decorations on the virtual display when enabled (default `ON`).
 
 #### Session Actions
-- **Start on Glasses:** Launches `GlassesOutputActivity` onto the detected glasses `displayId` (`ActivityOptions.launchDisplayId`) with `fitToViewport = false` (1:1 native pixel mapping).
+- **Start on Glasses:** Launches `GlassesOutputActivity` onto the detected glasses `displayId` (`Display G`) via **Shizuku** using `am start --display <G> --windowingMode 1` (`WINDOWING_MODE_FULLSCREEN`, `fitToViewport = false`). This bypasses Android 17's per-display freeform desktop window frame and taskbar so `GlassesOutputActivity` occupies 100% edge-to-edge fullscreen over `#000000` black. Falls back to standard `ActivityOptions.launchDisplayId` if the shell launch fails.
 - **Local Preview:** Launches `GlassesOutputActivity` on the phone's primary display with `fitToViewport = true` so the user can test Desktop Mode, OpenGL shifting, and input remapping without glasses attached.
 - **Stop Virtual Display:** Destroys the active `VirtualDisplay` via Shizuku and resets session status to `Inactive`.
 

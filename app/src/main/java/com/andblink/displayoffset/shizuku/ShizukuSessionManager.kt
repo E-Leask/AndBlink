@@ -265,6 +265,13 @@ class ShizukuSessionManager(private val context: Context) {
         return runCatching { svc.launchHomeOnDisplay(targetDisplayId) }.getOrDefault(false)
     }
 
+    fun launchGlassesOutputFullscreen(glassesDisplayId: Int, fitToViewport: Boolean = false): Boolean {
+        val svc = service ?: return false
+        return runCatching {
+            svc.launchGlassesOutputFullscreen(glassesDisplayId, fitToViewport)
+        }.getOrDefault(false)
+    }
+
     private fun refreshServiceSummary() {
         val svc = service ?: return
         val summary = runCatching { svc.statusSummary }.getOrNull() ?: return

@@ -67,5 +67,11 @@ interface IDisplayOffsetService {
      * Launches the secondary desktop/home launcher onto the specified displayId.
      */
     boolean launchHomeOnDisplay(int targetDisplayId) = 10;
+
+    /**
+     * Launches GlassesOutputActivity onto the physical Display Glasses in forced fullscreen
+     * (--windowingMode 1) so Android 17 Desktop Mode does not wrap it in a freeform window.
+     */
+    boolean launchGlassesOutputFullscreen(int glassesDisplayId, boolean fitToViewport) = 11;
 }
 

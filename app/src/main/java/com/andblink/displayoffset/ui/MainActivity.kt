@@ -114,10 +114,28 @@ class MainActivity : AppCompatActivity() {
 
     private fun setupControls() {
         binding.btnShizukuAction.setOnClickListener {
-            shizukuManager.requestPermission()
+            when (shizukuManager.status.value.connectionState) {
+                ShizukuConnectionState.NOT_RUNNING -> {
+                    val shizukuLaunch = packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api")
+                    if (shizukuLaunch != null) {
+                        startActivity(shizukuLaunch)
+                    } else {
+                        Toast.makeText(this, "Shizuku app not installed", Toast.LENGTH_SHORT).show()
+                    }
+                }
+                ShizukuConnectionState.PERMISSION_REQUIRED -> {
+                    shizukuManager.requestPermission()
+                }
+                ShizukuConnectionState.BINDING -> Unit
+                ShizukuConnectionState.CONNECTED -> {
+                    Toast.makeText(this, "Shizuku is already connected", Toast.LENGTH_SHORT).show()
+                }
+            }
         }
         binding.btnRefreshShizuku.setOnClickListener {
             shizukuManager.refreshState()
+            val status = shizukuManager.status.value
+            Toast.makeText(this, status.detail, Toast.LENGTH_SHORT).show()
         }
 
         // Resolution spinner
@@ -234,7 +252,11 @@ class MainActivity : AppCompatActivity() {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch {
                     shizukuManager.status.collect { status ->
-                        binding.txtShizukuStatus.text = status.detail
+                        val statusText = when (status.connectionState) {
+                            ShizukuConnectionState.CONNECTED -> "Connected — ${status.detail}"
+                            else -> status.detail
+                        }
+                        binding.txtShizukuStatus.text = statusText
                         val colorRes = when (status.connectionState) {
                             ShizukuConnectionState.CONNECTED -> R.color.accent_green
                             ShizukuConnectionState.BINDING -> R.color.accent_cyan
@@ -242,6 +264,26 @@ class MainActivity : AppCompatActivity() {
                             ShizukuConnectionState.NOT_RUNNING -> R.color.accent_red
                         }
                         binding.txtShizukuStatus.setTextColor(ContextCompat.getColor(this@MainActivity, colorRes))
+
+                        when (status.connectionState) {
+                            ShizukuConnectionState.NOT_RUNNING -> {
+                                binding.btnShizukuAction.text = "Open Shizuku"
+                                binding.btnShizukuAction.isEnabled = true
+                            }
+                            ShizukuConnectionState.PERMISSION_REQUIRED -> {
+                                binding.btnShizukuAction.text = "Grant Shizuku Permission"
+                                binding.btnShizukuAction.isEnabled = true
+                            }
+                            ShizukuConnectionState.BINDING -> {
+                                binding.btnShizukuAction.text = "Connecting…"
+                                binding.btnShizukuAction.isEnabled = false
+                            }
+                            ShizukuConnectionState.CONNECTED -> {
+                                binding.btnShizukuAction.text = "Shizuku Connected ✓"
+                                binding.btnShizukuAction.isEnabled = false
+                            }
+                        }
+
                         val ready = status.connectionState == ShizukuConnectionState.CONNECTED
                         binding.btnStartGlasses.isEnabled = ready && detectedGlassesDisplay != null
                         binding.btnStartPreview.isEnabled = ready
@@ -286,7 +328,7 @@ class MainActivity : AppCompatActivity() {
             binding.txtExternalDisplay.setTextColor(ContextCompat.getColor(this, R.color.accent_green))
         } else {
             binding.txtExternalDisplay.text =
-                "No external Display Glasses detected. Plug in USB-C DP Alt glasses or use Local Preview."
+                "No Display Glasses detected. Plug in USB-C glasses and select Desktop on Android's prompt (or use Local Preview)."
             binding.txtExternalDisplay.setTextColor(ContextCompat.getColor(this, R.color.text_secondary))
         }
 
@@ -297,21 +339,38 @@ class MainActivity : AppCompatActivity() {
     private fun startOnGlasses() {
         val glasses = detectedGlassesDisplay
         if (glasses == null) {
-            Toast.makeText(this, "Plug in your Display Glasses first", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Plug in your Display Glasses and select Desktop first", Toast.LENGTH_SHORT).show()
             return
         }
-        val intent = GlassesOutputActivity.createIntent(
-            context = this,
-            targetDisplayId = glasses.displayId,
-            fitToViewport = false
-        )
-        val options = ActivityOptions.makeBasic().apply {
-            launchDisplayId = glasses.displayId
-        }
-        try {
-            startActivity(intent, options.toBundle())
-        } catch (t: Throwable) {
-            Toast.makeText(this, "Failed to launch on glasses: ${t.message}", Toast.LENGTH_LONG).show()
+
+        lifecycleScope.launch(Dispatchers.IO) {
+            // Launch via Shizuku with --windowingMode 1 (WINDOWING_MODE_FULLSCREEN) so Android 17
+            // Desktop Mode does not wrap GlassesOutputActivity in a freeform window with a title bar.
+            val launchedViaShizuku = shizukuManager.launchGlassesOutputFullscreen(
+                glassesDisplayId = glasses.displayId,
+                fitToViewport = false
+            )
+            if (!launchedViaShizuku) {
+                withContext(Dispatchers.Main) {
+                    val intent = GlassesOutputActivity.createIntent(
+                        context = this@MainActivity,
+                        targetDisplayId = glasses.displayId,
+                        fitToViewport = false
+                    )
+                    val options = ActivityOptions.makeBasic().apply {
+                        launchDisplayId = glasses.displayId
+                    }
+                    try {
+                        startActivity(intent, options.toBundle())
+                    } catch (t: Throwable) {
+                        Toast.makeText(
+                            this@MainActivity,
+                            "Failed to launch on glasses: ${t.message}",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
+            }
         }
     }
 

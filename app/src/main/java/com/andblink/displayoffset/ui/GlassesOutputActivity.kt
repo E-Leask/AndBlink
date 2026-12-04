@@ -186,6 +186,16 @@ class GlassesOutputActivity : AppCompatActivity() {
         return super.dispatchGenericMotionEvent(ev)
     }
 
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            enterImmersiveFullscreen()
+            if (::glSurfaceView.isInitialized) {
+                glSurfaceView.requestFocus()
+            }
+        }
+    }
+
     override fun onResume() {
         super.onResume()
         enterImmersiveFullscreen()

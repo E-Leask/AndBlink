@@ -1,7 +1,6 @@
 package com.andblink.displayoffset.shizuku
 
 import android.annotation.SuppressLint
-import android.app.ActivityOptions
 import android.content.Context
 import android.content.Intent
 import android.hardware.display.VirtualDisplay
@@ -181,6 +180,42 @@ class DisplayOffsetUserService : IDisplayOffsetService.Stub {
         }
     }
 
+    override fun launchGlassesOutputFullscreen(
+        glassesDisplayId: Int,
+        fitToViewport: Boolean
+    ): Boolean {
+        if (glassesDisplayId < 0) return false
+        return try {
+            // FLAG_ACTIVITY_NEW_TASK (0x10000000) | FLAG_ACTIVITY_CLEAR_TASK (0x00008000)
+            // forces a fresh task so Android 17 honors --windowingMode 1 (WINDOWING_MODE_FULLSCREEN)
+            // instead of reusing a prior freeform desktop window on the external display.
+            val flagsHex = "0x10008000"
+            val cmd = arrayOf(
+                "am", "start",
+                "--display", glassesDisplayId.toString(),
+                "--windowingMode", WINDOWING_MODE_FULLSCREEN.toString(),
+                "-f", flagsHex,
+                "-n", GLASSES_ACTIVITY_COMPONENT,
+                "--ei", EXTRA_TARGET_DISPLAY_ID, glassesDisplayId.toString(),
+                "--ez", EXTRA_FIT_TO_VIEWPORT, fitToViewport.toString()
+            )
+            val proc = Runtime.getRuntime().exec(cmd)
+            val stdout = proc.inputStream.bufferedReader().readText().trim()
+            val stderr = proc.errorStream.bufferedReader().readText().trim()
+            val exitCode = proc.waitFor()
+            if (exitCode == 0 && !stderr.contains("Error", ignoreCase = true)) {
+                Log.i(TAG, "Launched GlassesOutputActivity fullscreen on display #$glassesDisplayId: $stdout")
+                true
+            } else {
+                Log.w(TAG, "am start --windowingMode 1 failed (exit=$exitCode): stdout='$stdout' stderr='$stderr'")
+                false
+            }
+        } catch (t: Throwable) {
+            Log.e(TAG, "launchGlassesOutputFullscreen failed for display=$glassesDisplayId", t)
+            false
+        }
+    }
+
     private fun releaseInternal() {
         try {
             virtualDisplay?.release()
@@ -193,6 +228,11 @@ class DisplayOffsetUserService : IDisplayOffsetService.Stub {
 
     companion object {
         private const val TAG = "DisplayOffsetService"
+        private const val WINDOWING_MODE_FULLSCREEN = 1
+        private const val GLASSES_ACTIVITY_COMPONENT =
+            "com.andblink.displayoffset/com.andblink.displayoffset.ui.GlassesOutputActivity"
+        private const val EXTRA_FIT_TO_VIEWPORT = "extra_fit_to_viewport"
+        private const val EXTRA_TARGET_DISPLAY_ID = "extra_target_display_id"
 
         @SuppressLint("PrivateApi")
         private fun resolveSystemContext(): Context {
