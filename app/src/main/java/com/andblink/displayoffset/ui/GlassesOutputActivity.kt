@@ -124,11 +124,6 @@ class GlassesOutputActivity : AppCompatActivity() {
                     showTransientHud(
                         "Virtual Desktop #$displayId active (${state.virtualWidth}x${state.virtualHeight}) — Ctrl+Alt+Arrows to offset"
                     )
-                    // Trigger Android's secondary desktop launcher onto the new virtual display
-                    launch(Dispatchers.IO) {
-                        delay(250)
-                        shizukuManager.launchHomeOnDisplay(displayId)
-                    }
                 } else {
                     Log.e(TAG, "Failed to create VirtualDisplay via Shizuku")
                     showTransientHud("VirtualDisplay failed — check Shizuku connection & logs")

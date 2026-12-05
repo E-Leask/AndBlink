@@ -165,15 +165,14 @@ class DisplayOffsetUserService : IDisplayOffsetService.Stub {
     override fun launchHomeOnDisplay(targetDisplayId: Int): Boolean {
         if (targetDisplayId < 0) return false
         return try {
-            val proc = Runtime.getRuntime().exec(
-                arrayOf(
-                    "am", "start",
-                    "--display", targetDisplayId.toString(),
-                    "-a", Intent.ACTION_MAIN,
-                    "-c", Intent.CATEGORY_SECONDARY_HOME
-                )
-            )
-            proc.waitFor() == 0
+            // Inject KEYCODE_HOME targeted specifically to targetDisplayId so Android brings up
+            // home/desktop on the virtual display without stealing focus on Display 0.
+            val now = android.os.SystemClock.uptimeMillis()
+            val down = KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_HOME, 0)
+            val up = KeyEvent(now, now + 20, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_HOME, 0)
+            val okDown = HiddenApiBridge.injectInputEvent(down, targetDisplayId)
+            val okUp = HiddenApiBridge.injectInputEvent(up, targetDisplayId)
+            okDown && okUp
         } catch (t: Throwable) {
             Log.e(TAG, "launchHomeOnDisplay failed for display=$targetDisplayId", t)
             false
