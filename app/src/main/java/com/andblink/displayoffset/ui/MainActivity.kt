@@ -1,6 +1,5 @@
 package com.andblink.displayoffset.ui
 
-import android.app.ActivityOptions
 import android.content.Intent
 import android.hardware.display.DisplayManager
 import android.os.Bundle
@@ -46,6 +45,7 @@ class MainActivity : AppCompatActivity() {
 
     private val inputController = OffsetInputController()
     private var detectedGlassesDisplay: Display? = null
+    private var glassesPresentation: GlassesPresentation? = null
 
     private var stickVx = 0f
     private var stickVy = 0f
@@ -181,6 +181,7 @@ class MainActivity : AppCompatActivity() {
             startLocalPreview()
         }
         binding.btnStopSession.setOnClickListener {
+            dismissGlassesPresentation()
             lifecycleScope.launch(Dispatchers.IO) {
                 shizukuManager.destroyVirtualDisplay()
                 withContext(Dispatchers.Main) {
@@ -315,7 +316,9 @@ class MainActivity : AppCompatActivity() {
     private fun refreshConnectedDisplays() {
         val activeVirtualId = offsetStore.current.activeVirtualDisplayId
         val externalDisplays = displayManager.displays.filter { d ->
-            d.displayId != Display.DEFAULT_DISPLAY && d.displayId != activeVirtualId
+            d.displayId != Display.DEFAULT_DISPLAY &&
+                d.displayId != activeVirtualId &&
+                d.name != "AndBlinkDesktop"
         }
 
         val glasses = externalDisplays.firstOrNull()
@@ -328,7 +331,7 @@ class MainActivity : AppCompatActivity() {
             binding.txtExternalDisplay.setTextColor(ContextCompat.getColor(this, R.color.accent_green))
         } else {
             binding.txtExternalDisplay.text =
-                "No Display Glasses detected. Plug in USB-C glasses and select Desktop on Android's prompt (or use Local Preview)."
+                "No Display Glasses detected. Plug in USB-C glasses and select Desktop or Mirror on Android's prompt (or use Local Preview)."
             binding.txtExternalDisplay.setTextColor(ContextCompat.getColor(this, R.color.text_secondary))
         }
 
@@ -339,39 +342,49 @@ class MainActivity : AppCompatActivity() {
     private fun startOnGlasses() {
         val glasses = detectedGlassesDisplay
         if (glasses == null) {
-            Toast.makeText(this, "Plug in your Display Glasses and select Desktop first", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Plug in your Display Glasses first", Toast.LENGTH_SHORT).show()
             return
         }
 
-        lifecycleScope.launch(Dispatchers.IO) {
-            // Launch via Shizuku with --windowingMode 1 (WINDOWING_MODE_FULLSCREEN) so Android 17
-            // Desktop Mode does not wrap GlassesOutputActivity in a freeform window with a title bar.
-            val launchedViaShizuku = shizukuManager.launchGlassesOutputFullscreen(
-                glassesDisplayId = glasses.displayId,
-                fitToViewport = false
-            )
-            if (!launchedViaShizuku) {
-                withContext(Dispatchers.Main) {
-                    val intent = GlassesOutputActivity.createIntent(
-                        context = this@MainActivity,
-                        targetDisplayId = glasses.displayId,
-                        fitToViewport = false
-                    )
-                    val options = ActivityOptions.makeBasic().apply {
-                        launchDisplayId = glasses.displayId
-                    }
-                    try {
-                        startActivity(intent, options.toBundle())
-                    } catch (t: Throwable) {
-                        Toast.makeText(
-                            this@MainActivity,
-                            "Failed to launch on glasses: ${t.message}",
-                            Toast.LENGTH_LONG
-                        ).show()
+        dismissGlassesPresentation()
+
+        try {
+            // Attach a borderless Presentation directly to Display G so Android 17 Desktop
+            // Windowing does not wrap our compositor in a freeform window with a title bar.
+            val presentation = GlassesPresentation(
+                outerContext = this,
+                glassesDisplay = glasses,
+                offsetStore = offsetStore,
+                shizukuManager = shizukuManager,
+                onSessionEnded = {
+                    if (glassesPresentation != null) {
+                        glassesPresentation = null
                     }
                 }
-            }
+            )
+            glassesPresentation = presentation
+            presentation.show()
+            Toast.makeText(this, "Started on ${glasses.name}", Toast.LENGTH_SHORT).show()
+        } catch (t: Throwable) {
+            glassesPresentation = null
+            Toast.makeText(
+                this,
+                "Failed to open Presentation on glasses: ${t.message}",
+                Toast.LENGTH_LONG
+            ).show()
         }
+    }
+
+    private fun dismissGlassesPresentation() {
+        val active = glassesPresentation ?: return
+        glassesPresentation = null
+        runCatching { active.teardown() }
+        runCatching { active.dismiss() }
+    }
+
+    override fun onDestroy() {
+        dismissGlassesPresentation()
+        super.onDestroy()
     }
 
     private fun startLocalPreview() {

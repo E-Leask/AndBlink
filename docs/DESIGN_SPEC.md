@@ -84,10 +84,12 @@ The app has two surfaces: the **Phone Companion Dashboard** (`MainActivity`, org
 **Purpose:** Detect connected USB-C Display Glasses, configure the virtual desktop, and start/stop the offset session.
 
 #### External Display Detection & Connection Flow (Agreed)
-- **Android System Prompt:** When Display Glasses are connected over USB-C DP Alt Mode, the user **must select `Desktop`** (never `Cancel`; `Mirror` is not supported for independent glasses output). Once verified, the user can enable Android's *"Don't ask again"* preference for the glasses.
+- **Android System Prompt:** When Display Glasses are connected over USB-C DP Alt Mode, select **`Desktop`** or **`Mirror`** (never `Cancel`). Because AndBlink renders onto `Display G` using `android.app.Presentation` rather than a freeform Activity, it bypasses Android 17's Desktop Windowing frame and renders edge-to-edge over `Display G` in both modes:
+  - **`Desktop`:** Keeps full mouse/keyboard traversal onto `Display G` while `GlassesPresentation` covers `Display G` edge-to-edge.
+  - **`Mirror`:** Eliminates any physical Desktop taskbar on `Display G` completely while `GlassesPresentation` overrides the mirror with our independent shifted `VirtualDisplay V`.
 - **Display Scanning:** Subscribes to `DisplayManager.DisplayListener` while `MainActivity` is active, filtering out `Display.DEFAULT_DISPLAY` (phone screen) and AndBlink's own `activeVirtualDisplayId`.
 - When an external physical display is detected, displays its name, display ID, native resolution, and refresh rate in green and enables **Start on Glasses**.
-- When no external display is connected, displays inline guidance (*"Plug in USB-C Display Glasses and choose **Desktop** on Android's prompt, or use Local Preview"*) and disables **Start on Glasses**.
+- When no external display is connected, displays inline guidance (*"Plug in USB-C Display Glasses and select Desktop or Mirror on Android's prompt, or use Local Preview"*) and disables **Start on Glasses**.
 
 #### Configuration Controls
 - **Resolution & DPI Selector:** Chooses virtual desktop size and density:
@@ -95,12 +97,14 @@ The app has two surfaces: the **Phone Companion Dashboard** (`MainActivity`, org
   - `1920 × 1080 (160 dpi — Desktop Dense)`
   - `1600 × 900 (180 dpi)`
   - `1280 × 720 (160 dpi)`
-- **Desktop UI Switch (`showSystemDecorations`):** Requests Android's Desktop Mode taskbar/system decorations on the virtual display when enabled (default `ON`).
+- **Desktop UI Switch (`showSystemDecorations`):**
+  - **`ON` (default):** Requests Android's Desktop Mode wallpaper, launcher, and taskbar automatically inside `VirtualDisplay V`.
+  - **`OFF`:** Omits system decorations so `VirtualDisplay V` starts as a clean blank `#000000` canvas (visible inside the guide border) until an app is launched onto it via **Card 4 → Pick App…**.
 
 #### Session Actions
-- **Start on Glasses:** Launches `GlassesOutputActivity` onto the detected glasses `displayId` (`Display G`) via **Shizuku** using `am start --display <G> --windowingMode 1` (`WINDOWING_MODE_FULLSCREEN`, `fitToViewport = false`). This bypasses Android 17's per-display freeform desktop window frame and taskbar so `GlassesOutputActivity` occupies 100% edge-to-edge fullscreen over `#000000` black. Falls back to standard `ActivityOptions.launchDisplayId` if the shell launch fails.
+- **Start on Glasses:** Displays `GlassesPresentation` (`android.app.Presentation`) directly on the detected glasses `Display G` with `fitToViewport = false` (1:1 native pixel mapping), bypassing Android 17's Desktop Windowing freeform frame and title bar to render 100% edge-to-edge over `#000000` black while keeping `MainActivity` live on the phone screen.
 - **Local Preview:** Launches `GlassesOutputActivity` on the phone's primary display with `fitToViewport = true` so the user can test Desktop Mode, OpenGL shifting, and input remapping without glasses attached.
-- **Stop Virtual Display:** Destroys the active `VirtualDisplay` via Shizuku and resets session status to `Inactive`.
+- **Stop Virtual Display:** Dismisses `GlassesPresentation` (if active), destroys the active `VirtualDisplay` via Shizuku, and resets session status to `Inactive`.
 
 ---
 
@@ -138,12 +142,19 @@ The app has two surfaces: the **Phone Companion Dashboard** (`MainActivity`, org
 
 ---
 
-### Section 5: Glasses Output Screen (`GlassesOutputActivity` & `OffsetGLRenderer`)
+### Section 5: Glasses Output Screen (`GlassesPresentation` & `GlassesOutputActivity` / `OffsetGLRenderer`)
 
-**Purpose:** Render the shifted desktop on the Display Glasses at minimal latency with pure-black OLED masking and zero UI clutter.
+**Purpose:** Render the shifted desktop on the Display Glasses at minimal latency with pure-black OLED masking, bypassing Android 17 freeform window chrome.
 
-#### Display & Window Behavior
-- Runs in immersive fullscreen (`BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE`, system bars hidden), `FLAG_KEEP_SCREEN_ON`, cutout mode `shortEdges`, pure `#000000` background.
+#### Output Hosts
+- **Physical Display Glasses (`Display G`) → `GlassesPresentation` (`android.app.Presentation`):**
+  - Attached directly to `Display G` using `Theme.AndBlink.GlassesFullscreen`, `FLAG_LAYOUT_IN_SCREEN | FLAG_LAYOUT_NO_LIMITS | FLAG_KEEP_SCREEN_ON`, `LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES`, `setCancelable(false)` (so Back key forwards to the virtual desktop instead of closing the glasses view), and immersive `WindowInsetsControllerCompat.hide(systemBars())`.
+  - Renders 1:1 native pixels (`fitToViewport = false`) edge-to-edge over `Display G` with no title bar or freeform border, while keeping `MainActivity` active on the phone screen.
+  - Automatically tears down and destroys `VirtualDisplay V` if the glasses are unplugged (`onDisplayRemoved()`) or **Stop Virtual Display** is tapped.
+- **Phone Local Preview (`Display 0`) → `GlassesOutputActivity`:**
+  - Immersive fullscreen `Activity` on the phone screen with `fitToViewport = true` for testing without glasses connected.
+
+#### Rendering & Lifecycle
 - On EGL surface creation, creates a `GL_TEXTURE_EXTERNAL_OES` texture wrapped in `SurfaceTexture(virtualWidth, virtualHeight)` → `Surface` and sends it to `DisplayOffsetUserService.createVirtualDisplay(...)`.
 - If the EGL surface is recreated while a virtual display already exists, reattaches via `setVirtualDisplaySurface(surface)` without killing running desktop apps.
 - Uses `RENDERMODE_WHEN_DIRTY`: redraws only when a new virtual desktop frame arrives (`onFrameAvailable`), when `OffsetStore` state changes, or on VSync ticks during analog-stick panning.
