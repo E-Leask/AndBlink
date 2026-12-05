@@ -8,7 +8,7 @@ Pixels pushed off-screen are clipped cleanly and exposed borders render as pure 
 
 ## Architecture
 
-> See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for full GitHub-rendered Mermaid class, component, and sequence diagrams.
+> See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for full GitHub-rendered Mermaid pipeline, component, class, and sequence diagrams, and [docs/DESIGN_SPEC.md](docs/DESIGN_SPEC.md) for the functional specification.
 
 ```
 Android Desktop Mode (VirtualDisplay V, created via Shizuku UserService)
@@ -17,7 +17,8 @@ Android Desktop Mode (VirtualDisplay V, created via Shizuku UserService)
 OffsetGLRenderer (OpenGL ES 2.0 GL_TEXTURE_EXTERNAL_OES)
     │  shifts quad by (offsetX, offsetY) px + optional scale over #000000 black
     ▼
-GlassesOutputActivity (immersive fullscreen on physical Display Glasses G)
+GlassesPresentation (borderless Presentation on physical Display Glasses G)
+  └─ (or GlassesOutputActivity for Local Preview on Phone Display 0)
     │  captures keyboard hotkeys & Bluetooth controller inputs
     │  remaps mouse/hover/scroll/touch (G → V) via InputCoordinateMapper
     ▼
@@ -26,11 +27,11 @@ Shizuku DisplayOffsetUserService (UID 2000 shell / UID 0 root)
 ```
 
 ### Key Components
-- **`shizuku/DisplayOffsetUserService.kt` & `HiddenApiBridge.kt`** — Runs as a Shizuku `UserService` with a UID-aware `ShellContextWrapper` (`com.android.shell` for ADB UID 2000). Uses a 4-tier progressive `VirtualDisplay` flag fallback so Android 15/16/17 devices with stricter `ADD_TRUSTED_DISPLAY` policies degrade gracefully instead of crashing.
+- **`shizuku/DisplayOffsetUserService.kt` & `HiddenApiBridge.kt`** — Runs as a Shizuku `UserService` with a UID-aware `ShellContextWrapper` (`com.android.shell` for ADB UID 2000). Uses a 4-tier progressive `VirtualDisplay` flag fallback for Android 15–17, injects `KEYCODE_HOME` directly into `V`, and launches apps via `am start --display`.
 - **`gl/OffsetGLRenderer.kt`** — Zero-copy external OES `SurfaceTexture` renderer using `RENDERMODE_WHEN_DIRTY` (1-frame turnaround, minimal idle GPU usage) and a toggleable cyan/amber alignment border.
 - **`input/InputCoordinateMapper.kt`** — Single source of truth for the rendered desktop rectangle so visual pixels and injected mouse/touch clicks stay 1:1 aligned at any offset or zoom.
 - **`input/OffsetInputController.kt`** — Physical keyboard hotkey and Bluetooth controller/gamepad translator (discrete stepping, quadratic-curve analog stick panning, preset recall/save, and Offset-Lock mode).
-- **`ui/MainActivity.kt` & `ui/GlassesOutputActivity.kt`** — Phone companion dashboard (Shizuku status, automatic external display detection, Local Preview mode, quick app launcher into the virtual desktop) + fullscreen glasses output host.
+- **`ui/MainActivity.kt`, `ui/GlassesPresentation.kt` & `ui/GlassesOutputActivity.kt`** — Phone companion dashboard (Shizuku status, external display detection, app launcher), borderless edge-to-edge `Presentation` host on Display Glasses (`Display G`), and Local Preview host (`Display 0`).
 
 ---
 

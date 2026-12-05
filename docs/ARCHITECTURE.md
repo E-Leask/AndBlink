@@ -1,28 +1,87 @@
-# AndBlink Architecture & Class Diagrams
+# AndBlink Architecture, Pipeline & Class Diagrams
 
-This document describes the class structure of **AndBlink** and how its internal packages interact with external Android, Shizuku, OpenGL ES, and hardware components. All diagrams use standard GitHub-compatible [Mermaid](https://mermaid.js.org/) syntax.
+This document describes the end-to-end video/input pipeline, class structure, and runtime interactions of **AndBlink**. All diagrams use standard GitHub-compatible [Mermaid](https://mermaid.js.org/) syntax.
+
+Companion functional specification: [`docs/DESIGN_SPEC.md`](DESIGN_SPEC.md)
 
 ---
 
-## 1. System Context & Process Boundaries
+## 1. End-to-End Video, Offset & Input Pipeline
 
-AndBlink spans two OS processes—the standard **AndBlink App Process** and a privileged **Shizuku UserService Process** (UID `2000` shell or UID `0` root)—bridged by Binder IPC (`IDisplayOffsetService`) and a zero-copy GPU `Surface` / `BufferQueue`.
+This diagram shows the live data flow in both directions: the **zero-copy GPU display pipeline** (top) that shifts Android Desktop Mode onto your Display Glasses over pure `#000000` black, and the **input & offset control pipeline** (bottom) that intercepts hotkeys/gamepads and remaps clicks back into the virtual desktop at 1:1 accuracy.
+
+```mermaid
+flowchart LR
+    subgraph VIRT["1. Virtual Desktop Source (Display V)"]
+        VD_APPS["Android Desktop Mode & Apps\n(VirtualDisplay V, Tier 1 Trusted)"]
+        SF["SurfaceFlinger &\nGPU BufferQueue"]
+        VD_APPS --> SF
+    end
+
+    subgraph GL["2. Zero-Copy OpenGL ES Offset Compositor"]
+        ST["SurfaceTexture\n(GL_TEXTURE_EXTERNAL_OES)"]
+        RECT["InputCoordinateMapper\ncomputeDisplayRect(offsetX, offsetY, scale)"]
+        RENDER["OffsetGLRenderer (GLES 2.0)\nShifted Quad over #000000 Black\n+ Optional Cyan/Amber Border"]
+        SF ==>|"Zero-copy Surface\npassed via Binder IPC"| ST
+        ST --> RENDER
+        RECT --> RENDER
+    end
+
+    subgraph OUT["3. Output Surface & Physical Glasses"]
+        PRES["GlassesPresentation (Display G)\nBorderless android.app.Presentation\nBypasses Android 17 Freeform Frame"]
+        PREV["GlassesOutputActivity (Display 0)\nLocal Preview Mode (fitToViewport=true)"]
+        DP["USB-C DP Alt Mode"]
+        GLASSES["Micro-OLED Display Glasses\n#000000 Margin = Transparent / Off"]
+        RENDER --> PRES
+        RENDER -.->|"Preview Mode"| PREV
+        PRES --> DP --> GLASSES
+    end
+
+    subgraph CTRL_PIPE["4. Offset Control Path (Dual-Focus: Phone or Glasses)"]
+        HID_CTRL["Keyboard Hotkeys (Ctrl+Alt+...)\n& Bluetooth Gamepad (L1+Stick/D-Pad)"]
+        OIC["OffsetInputController\nDeadzone + Quadratic Curve"]
+        CHOREO["Choreographer VSync Ticker\n(Continuous Analog Panning)"]
+        STORE["OffsetStore\nStateFlow + SharedPreferences"]
+        HID_CTRL --> OIC --> STORE
+        OIC --> CHOREO --> STORE
+        STORE -->|"Live OffsetState"| RECT
+        STORE -->|"requestRender() + HUD"| PRES
+    end
+
+    subgraph INJECT["5. Reverse Desktop Input Path (G to V)"]
+        PTR["Mouse / Hover / Scroll / Touch\n& Non-Hotkey Keyboard Events"]
+        REMAP["InputCoordinateMapper\nremapMotionEvent(G to V)"]
+        SHIZ["ShizukuSessionManager\nBinder IPC (IDisplayOffsetService)"]
+        SVC["DisplayOffsetUserService (UID 2000)\nHiddenApiBridge + InputManagerGlobal"]
+        PTR --> REMAP --> SHIZ --> SVC
+        RECT -.->|"Shared DisplayRect\n(0 px Alignment Error)"| REMAP
+        SVC ==>|"injectInputEvent(displayId = V)"| VD_APPS
+    end
+```
+
+---
+
+## 2. System Context & Process Boundaries
+
+AndBlink spans two OS processes—the standard **AndBlink App Process** and a privileged **Shizuku UserService Process** (`UID 2000` shell or `UID 0` root)—bridged by `ShizukuProvider`, Binder IPC (`IDisplayOffsetService`), and a zero-copy GPU `Surface` / `BufferQueue`.
 
 ```mermaid
 flowchart TB
     subgraph HW["External Hardware & Peripherals"]
-        GLASSES["USB-C Display Glasses<br/>(DP Alt Mode)"]
+        GLASSES["USB-C Display Glasses\n(DP Alt Mode — Display G)"]
         KB_MOUSE["Physical Keyboard & Mouse"]
         GAMEPAD["Bluetooth Gamepad / Controller"]
-        PHONE["Phone Touchscreen"]
+        PHONE["Phone Touchscreen (Display 0)"]
     end
 
     subgraph APP["AndBlink App Process (com.andblink.displayoffset)"]
         APP_CLASS["AndBlinkApplication"]
+        SHIZ_PROV["ShizukuProvider\n(Manifest Binder Receiver)"]
 
         subgraph UI_PKG["ui package"]
-            MAIN["MainActivity<br/>(Phone Dashboard)"]
-            OUTPUT["GlassesOutputActivity<br/>(Fullscreen Host)"]
+            MAIN["MainActivity\n(Phone Companion Dashboard)"]
+            PRES["GlassesPresentation\n(Borderless Glasses Host — Display G)"]
+            PREVIEW["GlassesOutputActivity\n(Local Preview Host — Display 0)"]
         end
 
         subgraph GL_PKG["gl package"]
@@ -36,7 +95,7 @@ flowchart TB
         end
 
         subgraph STATE_PKG["state & model packages"]
-            STORE["OffsetStore<br/>(StateFlow&lt;OffsetState&gt;)"]
+            STORE["OffsetStore\n(StateFlow of OffsetState)"]
         end
 
         subgraph SHIZUKU_CLIENT["shizuku package (Client)"]
@@ -45,29 +104,32 @@ flowchart TB
     end
 
     subgraph SHIZUKU_PROC["Privileged Shizuku UserService Process (UID 2000 / 0)"]
-        SVC["DisplayOffsetUserService<br/>(IDisplayOffsetService.Stub)"]
+        SVC["DisplayOffsetUserService\n(IDisplayOffsetService.Stub)"]
         BRIDGE["HiddenApiBridge"]
         SHELL_CTX["ShellContextWrapper"]
     end
 
     subgraph EXT["External Android & Runtime Components"]
-        SHIZUKU_DAEMON["Shizuku Daemon / SDK<br/>(dev.rikka.shizuku)"]
+        SHIZUKU_DAEMON["Shizuku Daemon / SDK\n(dev.rikka.shizuku)"]
         PREFS["Android SharedPreferences"]
-        CHOREO["Android Choreographer<br/>(VSync Ticker)"]
-        GLES["OpenGL ES 2.0 &<br/>SurfaceTexture / BufferQueue"]
-        DM["Android DisplayManager &<br/>VirtualDisplay"]
-        IM["Android InputManagerGlobal<br/>(Hidden API)"]
-        AM["Android ActivityManager /<br/>PackageManager / am CLI"]
-        DESKTOP["Android Desktop Mode &<br/>Target Apps (on VirtualDisplay)"]
+        CHOREO["Android Choreographer\n(VSync Ticker)"]
+        GLES["OpenGL ES 2.0 &\nSurfaceTexture / BufferQueue"]
+        DM["Android DisplayManager &\nVirtualDisplay"]
+        IM["Android InputManagerGlobal\n(Hidden API)"]
+        AM["Android am / cmd activity CLI &\nPackageManager"]
+        DESKTOP["Android Desktop Mode &\nTarget Apps (on VirtualDisplay V)"]
     end
 
     %% Hardware inputs & outputs
     PHONE --> MAIN
     KB_MOUSE --> MAIN
-    KB_MOUSE --> OUTPUT
+    KB_MOUSE --> PRES
+    KB_MOUSE --> PREVIEW
     GAMEPAD --> MAIN
-    GAMEPAD --> OUTPUT
-    OUTPUT -->|"Fullscreen Display Output"| GLASSES
+    GAMEPAD --> PRES
+    GAMEPAD --> PREVIEW
+    PRES -->|"Edge-to-Edge Presentation Output"| GLASSES
+    PREVIEW -.->|"Local Preview Output"| PHONE
 
     %% App internal wiring
     APP_CLASS --> STORE
@@ -75,10 +137,14 @@ flowchart TB
     MAIN --> STORE
     MAIN --> MGR
     MAIN --> CTRL
-    MAIN -->|"Launches via ActivityOptions<br/>(launchDisplayId)"| OUTPUT
-    OUTPUT --> GLVIEW
-    OUTPUT --> STORE
-    OUTPUT --> MGR
+    MAIN -->|"Shows on Display G"| PRES
+    MAIN -.->|"Launches Local Preview"| PREVIEW
+    PRES --> GLVIEW
+    PRES --> STORE
+    PRES --> MGR
+    PREVIEW --> GLVIEW
+    PREVIEW --> STORE
+    PREVIEW --> MGR
     GLVIEW --> RENDERER
     GLVIEW --> CTRL
     GLVIEW --> MAPPER
@@ -91,21 +157,22 @@ flowchart TB
     STORE <--> PREFS
     MAIN --> CHOREO
     GLVIEW --> CHOREO
-    MAIN -->|"Detects external displays"| DM
+    MAIN -->|"Detects glasses (ignores AndBlinkDesktop)"| DM
     RENDERER <--> GLES
+    SHIZ_PROV <-->|"Receives Shizuku Binder"| SHIZUKU_DAEMON
     MGR <-->|"Permission & UserService Binding"| SHIZUKU_DAEMON
 
     %% Cross-process IPC & zero-copy Surface
-    MGR <-->|"Binder IPC<br/>(IDisplayOffsetService AIDL)"| SVC
+    MGR <-->|"Binder IPC\n(IDisplayOffsetService AIDL)"| SVC
     GLES -.->|"Zero-copy Surface passed via Binder"| DM
 
     %% Privileged process integrations
     SVC --> BRIDGE
     SVC --> SHELL_CTX
     BRIDGE --> SHELL_CTX
-    BRIDGE -->|"Creates/Manages VirtualDisplay<br/>(4-tier flag fallback)"| DM
-    BRIDGE -->|"Injects remapped Key/MotionEvents"| IM
-    SVC -->|"Launches Desktop Home & Apps"| AM
+    BRIDGE -->|"Creates/Manages VirtualDisplay\n(4-tier flag fallback)"| DM
+    BRIDGE -->|"Injects remapped Key/MotionEvents\n& KEYCODE_HOME"| IM
+    SVC -->|"Launches Apps via am start --display"| AM
     DM --> DESKTOP
     IM --> DESKTOP
     AM --> DESKTOP
@@ -114,7 +181,7 @@ flowchart TB
 
 ---
 
-## 2. Full Project Class Structure
+## 3. Full Project Class Structure
 
 This diagram maps every class, interface, object, and data model in the repository alongside simplified `<<External>>` nodes for the framework and library components they extend or depend on.
 
@@ -139,12 +206,30 @@ classDiagram
             -DisplayManager displayManager
             -OffsetInputController inputController
             -Display detectedGlassesDisplay
+            -GlassesPresentation glassesPresentation
             +dispatchKeyEvent(KeyEvent) Boolean
             +dispatchGenericMotionEvent(MotionEvent) Boolean
             -refreshConnectedDisplays()
             -startOnGlasses()
             -startLocalPreview()
+            -dismissGlassesPresentation()
             -showAppPickerDialog()
+        }
+
+        class GlassesPresentation {
+            -Display glassesDisplay
+            -OffsetStore offsetStore
+            -ShizukuSessionManager shizukuManager
+            -GlassesGLSurfaceView glSurfaceView
+            -TextView hudBadge
+            -Boolean virtualDisplayCreated
+            +onDisplayRemoved()
+            +dispatchKeyEvent(KeyEvent) Boolean
+            +dispatchGenericMotionEvent(MotionEvent) Boolean
+            +onTouchEvent(MotionEvent) Boolean
+            +teardown()
+            -attachVirtualDisplayToSurface(Surface)
+            -showTransientHud(String)
         }
 
         class GlassesOutputActivity {
@@ -153,6 +238,7 @@ classDiagram
             -GlassesGLSurfaceView glSurfaceView
             -TextView hudBadge
             -Boolean virtualDisplayCreated
+            +onWindowFocusChanged(Boolean)
             +dispatchKeyEvent(KeyEvent) Boolean
             +dispatchGenericMotionEvent(MotionEvent) Boolean
             -attachVirtualDisplayToSurface(Surface)
@@ -197,6 +283,7 @@ classDiagram
             -Boolean leftBumperHeld
             -Boolean rightBumperHeld
             +handleKeyEvent(KeyEvent, Float, Float, Boolean) KeyHandleResult
+            ~handleKey(Int, Int, Boolean, Boolean, Boolean, Float, Float, Boolean) KeyHandleResult
             +handleJoystickMotion(MotionEvent, Float, Float, Float, Boolean) List~OffsetCommand~
             ~applyDeadzoneCurve(Float) Float
         }
@@ -277,10 +364,13 @@ classDiagram
             +bindUserService()
             +unbindUserService()
             +createVirtualDisplay(...) Int
+            +setVirtualDisplaySurface(Surface) Boolean
+            +destroyVirtualDisplay()
             +injectMotionEvent(MotionEvent, Int) Boolean
             +injectKeyEvent(KeyEvent, Int) Boolean
             +launchPackageOnDisplay(String, Int) Boolean
             +launchHomeOnDisplay(Int) Boolean
+            +launchGlassesOutputFullscreen(Int, Boolean) Boolean
         }
 
         class ShizukuStatus {
@@ -311,6 +401,7 @@ classDiagram
             +injectKeyEvent(KeyEvent, Int) Boolean
             +launchPackageOnDisplay(String, Int) Boolean
             +launchHomeOnDisplay(Int) Boolean
+            +launchGlassesOutputFullscreen(Int, Boolean) Boolean
         }
 
         class DisplayOffsetUserService {
@@ -322,6 +413,7 @@ classDiagram
             +injectKeyEvent(KeyEvent, Int) Boolean
             +launchPackageOnDisplay(String, Int) Boolean
             +launchHomeOnDisplay(Int) Boolean
+            +launchGlassesOutputFullscreen(Int, Boolean) Boolean
         }
 
         class HiddenApiBridge {
@@ -343,7 +435,8 @@ classDiagram
         class AndroidAppFramework {
             <<External>>
             Application & AppCompatActivity
-            GLSurfaceView & ContextWrapper
+            Presentation & GLSurfaceView
+            ContextWrapper
         }
         class SharedPreferences {
             <<External>>
@@ -361,6 +454,7 @@ classDiagram
         class ShizukuSDK {
             <<External>>
             dev.rikka.shizuku.Shizuku
+            rikka.shizuku.ShizukuProvider
             UserService binder host
         }
         class AndroidDisplayManager {
@@ -375,14 +469,15 @@ classDiagram
         }
         class AndroidActivityShell {
             <<External>>
-            PackageManager & ActivityOptions
-            am start & monkey CLI
+            PackageManager
+            am start & cmd activity CLI
         }
     }
 
     %% Inheritance & implementations
     AndroidAppFramework <|-- AndBlinkApplication
     AndroidAppFramework <|-- MainActivity
+    AndroidAppFramework <|-- GlassesPresentation
     AndroidAppFramework <|-- GlassesOutputActivity
     AndroidAppFramework <|-- GlassesGLSurfaceView
     AndroidAppFramework <|-- ShellContextWrapper
@@ -403,7 +498,12 @@ classDiagram
     MainActivity *-- OffsetInputController
     MainActivity --> Choreographer
     MainActivity --> AndroidDisplayManager : listens for glasses
-    MainActivity ..> GlassesOutputActivity : launches
+    MainActivity o-- GlassesPresentation : hosts on Display G
+    MainActivity ..> GlassesOutputActivity : launches Local Preview
+
+    GlassesPresentation --> OffsetStore
+    GlassesPresentation --> ShizukuSessionManager
+    GlassesPresentation *-- GlassesGLSurfaceView
 
     GlassesOutputActivity --> OffsetStore
     GlassesOutputActivity --> ShizukuSessionManager
@@ -441,13 +541,26 @@ classDiagram
 
 ---
 
-## 3. Rendering, Input & State Subsystem (Detailed)
+## 4. Rendering, Input & State Subsystem (Detailed)
 
-A closer look at the `OffsetCommand` command hierarchy, coordinate-mapping value types (`DisplayRect`, `MappedPoint`), and how `OffsetGLRenderer` and `GlassesGLSurfaceView` share `InputCoordinateMapper` as the single source of truth so rendered pixels and injected clicks stay 1:1 aligned.
+A closer look at how both `GlassesPresentation` (Display Glasses `G`) and `GlassesOutputActivity` (Local Preview `0`) host `GlassesGLSurfaceView`, the `OffsetCommand` hierarchy, and how `OffsetGLRenderer` and `GlassesGLSurfaceView` share `InputCoordinateMapper` as the single source of truth so rendered pixels and injected clicks stay 1:1 aligned.
 
 ```mermaid
 classDiagram
     direction LR
+
+    class GlassesPresentation {
+        +onDisplayRemoved()
+        +dispatchKeyEvent(KeyEvent) Boolean
+        +dispatchGenericMotionEvent(MotionEvent) Boolean
+        +teardown()
+    }
+
+    class GlassesOutputActivity {
+        +onWindowFocusChanged(Boolean)
+        +dispatchKeyEvent(KeyEvent) Boolean
+        +dispatchGenericMotionEvent(MotionEvent) Boolean
+    }
 
     class GlassesGLSurfaceView {
         +dispatchKeyEvent(KeyEvent) Boolean
@@ -504,6 +617,7 @@ classDiagram
         -Int lastHatX
         -Int lastHatY
         +handleKeyEvent(...) KeyHandleResult
+        ~handleKey(...) KeyHandleResult
         +handleJoystickMotion(...) List~OffsetCommand~
         ~applyDeadzoneCurve(Float) Float
     }
@@ -561,6 +675,8 @@ classDiagram
     OffsetCommand <|.. ToggleOffsetLock
     OffsetCommand <|.. ContinuousVelocity
 
+    GlassesPresentation *-- GlassesGLSurfaceView : fitToViewport = false
+    GlassesOutputActivity *-- GlassesGLSurfaceView : fitToViewport = true
     GlassesGLSurfaceView *-- OffsetGLRenderer
     GlassesGLSurfaceView *-- OffsetInputController
     GlassesGLSurfaceView --> InputCoordinateMapper : remaps MotionEvent
@@ -576,9 +692,9 @@ classDiagram
 
 ---
 
-## 4. Shizuku IPC & Privileged Hidden-API Subsystem (Detailed)
+## 5. Shizuku IPC & Privileged Hidden-API Subsystem (Detailed)
 
-This diagram isolates the cross-process boundary between the unprivileged app and the Shizuku `UserService`, including the 4-tier `VirtualDisplay` fallback and UID-aware `ShellContextWrapper`.
+This diagram isolates the cross-process boundary between the unprivileged app (receiving its binder via `ShizukuProvider`) and the Shizuku `UserService`, including the 4-tier `VirtualDisplay` fallback, UID-aware `ShellContextWrapper`, `KEYCODE_HOME` injection, and `am start --display` app launching.
 
 ```mermaid
 classDiagram
@@ -602,6 +718,7 @@ classDiagram
         +injectKeyEvent(KeyEvent, Int) Boolean
         +launchPackageOnDisplay(String, Int) Boolean
         +launchHomeOnDisplay(Int) Boolean
+        +launchGlassesOutputFullscreen(Int, Boolean) Boolean
     }
 
     class IDisplayOffsetService {
@@ -617,6 +734,7 @@ classDiagram
         +injectKeyEvent(event, targetDisplayId) Boolean
         +launchPackageOnDisplay(packageName, targetDisplayId) Boolean
         +launchHomeOnDisplay(targetDisplayId) Boolean
+        +launchGlassesOutputFullscreen(glassesDisplayId, fitToViewport) Boolean
     }
 
     class DisplayOffsetUserService {
@@ -625,7 +743,6 @@ classDiagram
         -VirtualDisplay virtualDisplay
         -String statusSummary
         -resolveSystemContext() Context$
-        -runAmStartFallback(String, Int) Boolean
         -releaseInternal()
     }
 
@@ -657,6 +774,7 @@ classDiagram
     class ShizukuRuntime {
         <<External>>
         rikka.shizuku.Shizuku
+        rikka.shizuku.ShizukuProvider
         Binder IPC & UserService launcher
     }
 
@@ -674,21 +792,20 @@ classDiagram
         InputEvent.setDisplayId()
     }
 
-    class AOSPActivityAndShell {
+    class AOSPActivityShell {
         <<External>>
         ActivityThread.getSystemContext()
-        PackageManager & ActivityOptions
-        am start & monkey CLI
+        PackageManager
+        am start --display / cmd activity CLI
     }
 
     ShizukuSessionManager --> ShizukuRuntime : permissions & bindUserService
     ShizukuSessionManager --> IDisplayOffsetService : calls via Binder proxy
     IDisplayOffsetService <|.. DisplayOffsetUserService : extends Stub
 
-    DisplayOffsetUserService --> HiddenApiBridge
-    DisplayOffsetUserService --> ShellContextWrapper
-    DisplayOffsetUserService --> AOSPActivityAndShell
-
+    DisplayOffsetUserService --> HiddenApiBridge : VirtualDisplay + Input + KEYCODE_HOME
+    DisplayOffsetUserService --> ShellContextWrapper : resolves package component
+    DisplayOffsetUserService --> AOSPActivityShell : am start --display
     HiddenApiBridge +-- VirtualDisplayResult
     HiddenApiBridge --> ShellContextWrapper : wraps Context for UID 2000
     HiddenApiBridge --> AOSPDisplayAPIs : reflection + public API
@@ -697,40 +814,37 @@ classDiagram
 
 ---
 
-## 5. Runtime Interaction Flow (Startup, Render Loop & Input Loop)
+## 6. Runtime Interaction Flow (Startup, Render Loop, Input Loop & Teardown)
 
 ```mermaid
 sequenceDiagram
     actor User
-    participant Main as MainActivity
-    participant Output as GlassesOutputActivity
+    participant Main as MainActivity (Phone)
+    participant Pres as GlassesPresentation (Display G)
     participant GLView as GlassesGLSurfaceView
     participant Renderer as OffsetGLRenderer
     participant Store as OffsetStore
     participant Shizuku as ShizukuSessionManager
     participant Svc as DisplayOffsetUserService
-    participant Android as Android OS<br/>(DisplayManager / InputManagerGlobal / Desktop)
+    participant Android as Android OS (DisplayManager / InputManagerGlobal / Desktop)
     participant Glasses as Display Glasses
 
     %% Session Startup
     User->>Main: Tap "Start on Glasses"
-    Main->>Output: startActivity(launchDisplayId = glassesId)
-    Output->>GLView: Create GLSurfaceView & OffsetGLRenderer
-    Renderer->>Renderer: onSurfaceCreated() → SurfaceTexture + Surface
-    Renderer-->>Output: onSurfaceReady(surface)
-    Output->>Shizuku: createVirtualDisplay(w, h, dpi, surface)
+    Main->>Pres: new GlassesPresentation(display = G).show()
+    Pres->>GLView: Create GLSurfaceView (fitToViewport = false) & OffsetGLRenderer
+    Renderer->>Renderer: onSurfaceCreated() creates SurfaceTexture + Surface
+    Renderer-->>Pres: onSurfaceReady(surface)
+    Pres->>Shizuku: createVirtualDisplay(w, h, dpi, surface, showDecor)
     Shizuku->>Svc: Binder IPC: createVirtualDisplay(surface)
-    Svc->>Android: HiddenApiBridge → DisplayManager (4-tier fallback)
-    Android-->>Svc: VirtualDisplay (displayId = V)
+    Svc->>Android: HiddenApiBridge -> DisplayManager (Tier 1 Trusted Desktop)
+    Android-->>Svc: VirtualDisplay (displayId = V, Desktop UI auto-started)
     Svc-->>Shizuku: displayId = V
-    Output->>Store: setActiveSession(V, glassesId)
-    Output->>Shizuku: launchHomeOnDisplay(V)
-    Shizuku->>Svc: launchHomeOnDisplay(V)
-    Svc->>Android: Start Secondary Desktop Launcher on display V
+    Pres->>Store: setActiveSession(V, G)
 
     %% Render Loop
     loop Zero-copy Frame Pipeline
-        Android->>Renderer: New frame in BufferQueue → onFrameAvailable()
+        Android->>Renderer: New desktop frame in BufferQueue -> onFrameAvailable()
         Renderer->>GLView: requestRender() (RENDERMODE_WHEN_DIRTY)
         Renderer->>Store: Read OffsetState (offsetX, offsetY, scale, guides)
         Renderer->>Renderer: InputCoordinateMapper.computeDisplayRect()
@@ -739,15 +853,26 @@ sequenceDiagram
 
     %% Input Loop
     alt Offset Hotkey or Gamepad Pan (Ctrl+Alt+Arrows / L1+Stick)
-        User->>GLView: KeyEvent / Joystick MotionEvent
-        GLView->>GLView: OffsetInputController → OffsetCommand
+        User->>GLView: KeyEvent / Joystick MotionEvent (on Glasses or Phone)
+        GLView->>GLView: OffsetInputController -> OffsetCommand
         GLView->>Store: nudge / adjustScale / preset / toggle
-        GLView->>Glasses: requestRender() + transient HUD badge
+        Store-->>Pres: StateFlow emits updated OffsetState
+        Pres->>Glasses: requestRender() + transient HUD badge
     else Normal Pointer / Touch / Keyboard Input
         User->>GLView: Mouse / Touch / KeyEvent
-        GLView->>GLView: InputCoordinateMapper.remapMotionEvent()
+        GLView->>GLView: InputCoordinateMapper.remapMotionEvent(G -> V)
         GLView->>Shizuku: injectMotionEvent / injectKeyEvent(displayId = V)
         Shizuku->>Svc: Binder IPC
-        Svc->>Android: InputManagerGlobal.injectInputEvent(display = V)
+        Svc->>Android: InputManagerGlobal.injectInputEvent(displayId = V)
+    end
+
+    %% Teardown
+    alt Stop Button or Glasses Unplugged (onDisplayRemoved)
+        User->>Main: Tap "Stop Virtual Display" (or unplug USB-C glasses)
+        Main->>Pres: teardown() & dismiss()
+        Pres->>GLView: releaseRenderer()
+        Pres->>Shizuku: destroyVirtualDisplay()
+        Shizuku->>Svc: Release VirtualDisplay V
+        Pres->>Store: setActiveSession(-1, -1)
     end
 ```
