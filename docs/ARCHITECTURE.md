@@ -682,8 +682,8 @@ classDiagram
     GlassesGLSurfaceView --> InputCoordinateMapper : remaps MotionEvent
     OffsetGLRenderer --> InputCoordinateMapper : computes quad rect
     OffsetGLRenderer o-- DisplayRect : exposes lastDisplayRect
-    InputCoordinateMapper +-- DisplayRect
-    InputCoordinateMapper +-- MappedPoint
+    InputCoordinateMapper *-- DisplayRect : nested
+    InputCoordinateMapper *-- MappedPoint : nested
     OffsetInputController ..> OffsetCommand : emits
 
     ExternalGL_Input <|.. OffsetGLRenderer
@@ -806,7 +806,7 @@ classDiagram
     DisplayOffsetUserService --> HiddenApiBridge : VirtualDisplay + Input + KEYCODE_HOME
     DisplayOffsetUserService --> ShellContextWrapper : resolves package component
     DisplayOffsetUserService --> AOSPActivityShell : am start --display
-    HiddenApiBridge +-- VirtualDisplayResult
+    HiddenApiBridge *-- VirtualDisplayResult : nested
     HiddenApiBridge --> ShellContextWrapper : wraps Context for UID 2000
     HiddenApiBridge --> AOSPDisplayAPIs : reflection + public API
     HiddenApiBridge --> AOSPInputAPIs : reflection
