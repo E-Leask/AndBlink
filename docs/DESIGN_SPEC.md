@@ -84,9 +84,9 @@ The app has two surfaces: the **Phone Companion Dashboard** (`MainActivity`, org
 **Purpose:** Detect connected USB-C Display Glasses, configure the virtual desktop, and start/stop the offset session.
 
 #### External Display Detection & Connection Flow (Agreed)
-- **Android System Prompt:** When Display Glasses are connected over USB-C DP Alt Mode, select **`Desktop`** or **`Mirror`** (never `Cancel`). Because AndBlink renders onto `Display G` using `android.app.Presentation` rather than a freeform Activity, it bypasses Android 17's Desktop Windowing frame and renders edge-to-edge over `Display G` in both modes:
-  - **`Desktop`:** Keeps full mouse/keyboard traversal onto `Display G` while `GlassesPresentation` covers `Display G` edge-to-edge.
-  - **`Mirror`:** Eliminates any physical Desktop taskbar on `Display G` completely while `GlassesPresentation` overrides the mirror with our independent shifted `VirtualDisplay V`.
+- **Android System Prompt:** When Display Glasses are connected over USB-C DP Alt Mode, select **`Desktop`** or **`Mirror`** (never `Cancel`). Because AndBlink renders onto `Display G` using `GlassesSessionService` + `GlassesOverlayHost` (`TYPE_APPLICATION_OVERLAY` via external-display `WindowContext`) rather than a freeform Activity, it bypasses Android 17's Desktop Windowing frame and renders edge-to-edge over `Display G` in both modes:
+  - **`Desktop`:** Keeps full mouse/keyboard traversal onto `Display G` while `GlassesOverlayHost` covers `Display G` edge-to-edge.
+  - **`Mirror`:** Eliminates any physical Desktop taskbar on `Display G` completely while `GlassesOverlayHost` overrides the mirror with our independent shifted `VirtualDisplay V`.
 - **Display Scanning:** Subscribes to `DisplayManager.DisplayListener` while `MainActivity` is active, filtering out `Display.DEFAULT_DISPLAY` (phone screen) and AndBlink's own `activeVirtualDisplayId`.
 - When an external physical display is detected, displays its name, display ID, native resolution, and refresh rate in green and enables **Start on Glasses**.
 - When no external display is connected, displays inline guidance (*"Plug in USB-C Display Glasses and select Desktop or Mirror on Android's prompt, or use Local Preview"*) and disables **Start on Glasses**.
@@ -142,7 +142,7 @@ The app has two surfaces: the **Phone Companion Dashboard** (`MainActivity`, org
 
 ---
 
-### Section 5: Glasses Output Screen (`GlassesPresentation` & `GlassesOutputActivity` / `OffsetGLRenderer`)
+### Section 5: Glasses Output Screen (`GlassesSessionService` / `GlassesOverlayHost` & `GlassesOutputActivity` / `OffsetGLRenderer`)
 
 **Purpose:** Render the shifted desktop on the Display Glasses at minimal latency with pure-black OLED masking, bypassing Android 17 freeform window chrome.
 
@@ -212,18 +212,15 @@ Physical keyboard hotkeys and Bluetooth controller offset inputs are intercepted
 The items below are **not yet finalized**—let's align on the desired behavior for each before building further:
 
 1. **Quick "Blink / Hide" Toggle:** Should there be a dedicated 1-button / hotkey action that instantly slides or snaps the desktop 100% off-screen (pure black/transparent glasses) and toggles right back to your previous `(offsetX, offsetY)`?
-2. **Glasses Unplug & Auto-Session Handling:**
-   - When Display Glasses are unplugged mid-session, should `GlassesOutputActivity` automatically finish and tear down the `VirtualDisplay`?
-   - When glasses are plugged in while AndBlink is open, should there be an optional **Auto-Start on Glasses Connect** toggle?
-3. **Resolution Auto-Matching & Live Resize:**
-   - Should the default resolution option be **"Match Glasses Native"** (auto-reads `glasses.mode.physicalWidth × physicalHeight`)?
-   - Should changing resolution/DPI while a session is active call `resizeVirtualDisplay(...)` live instead of waiting for restart?
-4. **Mouse Cursor Behavior on Glasses:**
+2. **Auto-Start on Glasses Connect:** *(Unplug teardown is now implemented in `GlassesSessionService`.)* When glasses are plugged in while AndBlink is open, should there be an optional **Auto-Start on Glasses Connect** toggle?
+3. **Resolution Auto-Matching & Custom Dimensions:** *(Live resize and 16:9 / 16:10 / 4:3 / 5:4 presets are now implemented.)* Should we also add a **"Match Glasses Native"** option (auto-reads `glasses.mode.physicalWidth × physicalHeight`) or a custom `W × H` dialog?
+4. **Local Preview Exit Controls:** Should Local Preview (`GlassesOutputActivity`) include a subtle corner **Close (`✕`)** button (and/or let the system Back button close Local Preview instead of forwarding `KEYCODE_BACK` to the virtual display)?
+5. **Mouse Cursor Behavior on Glasses:**
    - Currently, Android renders the system mouse cursor on the glasses display (`G`) and clicks remap accurately into `V`. Is that sufficient, or do you want an option to render a virtual cursor / hide the cursor when hovering in the black margin?
-5. **Phone Screen as Trackpad / Virtual Mouse:**
+6. **Phone Screen as Trackpad / Virtual Mouse:**
    - When running on glasses without a physical mouse, do you want a **Touchpad tab/area** on the phone screen (`MainActivity`) to move the cursor and click/scroll inside the offset desktop?
-6. **Configurable Tuning & Custom Hotkeys:**
+7. **Configurable Tuning & Custom Hotkeys:**
    - Should we expose UI sliders/fields for `stepPx`, `coarseStepPx`, `stickSpeedPxPerSec`, preset labels, and customizable modifier keys (e.g., `Meta` vs `Ctrl+Alt`)?
-7. **Background Persistence / Notification:**
-   - Currently, `GlassesOutputActivity` owns the `VirtualDisplay` lifecycle. Should we add a lightweight foreground service / status notification so Android never kills the session when switching away from `MainActivity` on the phone?
+
+*(Previously open item **Background Persistence / Notification** is now implemented via `GlassesSessionService` + `GlassesOverlayHost`.)*
 
