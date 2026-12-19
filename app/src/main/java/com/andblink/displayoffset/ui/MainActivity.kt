@@ -1,5 +1,6 @@
 package com.andblink.displayoffset.ui
 
+import android.app.ActivityOptions
 import android.content.Intent
 import android.hardware.display.DisplayManager
 import android.os.Bundle
@@ -10,6 +11,9 @@ import android.view.MotionEvent
 import android.view.View
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
+import android.widget.CheckBox
+import android.widget.LinearLayout
+import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
@@ -90,6 +94,15 @@ class MainActivity : AppCompatActivity() {
         setupControls()
         observeState()
         refreshConnectedDisplays()
+
+        if (intent.getBooleanExtra(EXTRA_MOVED_TO_DEFAULT_DISPLAY, false)) {
+            intent.removeExtra(EXTRA_MOVED_TO_DEFAULT_DISPLAY)
+            Toast.makeText(
+                this,
+                "Opened on Display #0 — tap Start on Glasses",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
     }
 
     override fun onStart() {
@@ -363,6 +376,16 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
+        val currentDisplayId = display?.displayId ?: Display.DEFAULT_DISPLAY
+        if (currentDisplayId == glasses.displayId) {
+            if (offsetStore.current.autoMoveToDefaultDisplay) {
+                openOnDefaultDisplay()
+            } else {
+                showWrongDisplayDialog(glasses)
+            }
+            return
+        }
+
         dismissGlassesPresentation()
 
         try {
@@ -387,6 +410,73 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(
                 this,
                 "Failed to open Presentation on glasses: ${t.message}",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
+    private fun showWrongDisplayDialog(glasses: Display) {
+        val density = resources.displayMetrics.density
+        val padH = (24 * density).toInt()
+        val padTop = (16 * density).toInt()
+        val padBottom = (4 * density).toInt()
+        val spacing = (12 * density).toInt()
+
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(padH, padTop, padH, padBottom)
+        }
+
+        val messageView = TextView(this).apply {
+            text = "AndBlink is currently open on ${glasses.name} (Display #${glasses.displayId}). " +
+                "To start the glasses presentation, AndBlink needs to be open on a different display " +
+                "(such as your phone screen, Display #0)."
+            textSize = 14f
+        }
+        container.addView(messageView)
+
+        val dontAskCheckBox = CheckBox(this).apply {
+            text = "Don't ask again"
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = spacing
+            }
+        }
+        container.addView(dontAskCheckBox)
+
+        AlertDialog.Builder(this)
+            .setTitle("Open on Different Display")
+            .setView(container)
+            .setPositiveButton("Open on Display #0") { _, _ ->
+                if (dontAskCheckBox.isChecked) {
+                    offsetStore.setAutoMoveToDefaultDisplay(true)
+                }
+                openOnDefaultDisplay()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun openOnDefaultDisplay() {
+        val launchIntent = Intent(this, MainActivity::class.java).apply {
+            addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_MULTIPLE_TASK
+            )
+            putExtra(EXTRA_MOVED_TO_DEFAULT_DISPLAY, true)
+        }
+        val options = ActivityOptions.makeBasic().apply {
+            launchDisplayId = Display.DEFAULT_DISPLAY
+        }
+        try {
+            startActivity(launchIntent, options.toBundle())
+            finishAndRemoveTask()
+        } catch (t: Throwable) {
+            Toast.makeText(
+                this,
+                "Could not open on Display #0: ${t.message}",
                 Toast.LENGTH_LONG
             ).show()
         }
@@ -507,6 +597,10 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+    }
+
+    companion object {
+        private const val EXTRA_MOVED_TO_DEFAULT_DISPLAY = "extra_moved_to_default_display"
     }
 }
 

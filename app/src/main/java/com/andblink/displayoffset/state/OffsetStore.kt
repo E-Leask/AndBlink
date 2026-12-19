@@ -48,6 +48,7 @@ class OffsetStore(context: Context) {
             virtualHeight = prefs.getInt(KEY_VIRTUAL_HEIGHT, 1080),
             virtualDpi = prefs.getInt(KEY_VIRTUAL_DPI, 200),
             showSystemDecorations = prefs.getBoolean(KEY_SHOW_DECORATIONS, true),
+            autoMoveToDefaultDisplay = prefs.getBoolean(KEY_AUTO_MOVE_TO_DEFAULT_DISPLAY, false),
             presets = presets
         )
     }
@@ -187,6 +188,11 @@ class OffsetStore(context: Context) {
             .apply()
     }
 
+    fun setAutoMoveToDefaultDisplay(enabled: Boolean) {
+        _state.update { it.copy(autoMoveToDefaultDisplay = enabled) }
+        prefs.edit().putBoolean(KEY_AUTO_MOVE_TO_DEFAULT_DISPLAY, enabled).apply()
+    }
+
     fun setActiveSession(virtualDisplayId: Int, targetGlassesDisplayId: Int) {
         _state.update {
             it.copy(
@@ -218,6 +224,7 @@ class OffsetStore(context: Context) {
         private const val KEY_VIRTUAL_HEIGHT = "virtual_height"
         private const val KEY_VIRTUAL_DPI = "virtual_dpi"
         private const val KEY_SHOW_DECORATIONS = "show_decorations"
+        private const val KEY_AUTO_MOVE_TO_DEFAULT_DISPLAY = "auto_move_to_default_display"
     }
 }
 
