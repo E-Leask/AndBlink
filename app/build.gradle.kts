@@ -3,6 +3,21 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+fun resolveGitShortSha(): String {
+    return try {
+        val process = ProcessBuilder("git", "rev-parse", "--short", "HEAD")
+            .directory(rootProject.projectDir)
+            .redirectErrorStream(true)
+            .start()
+        val sha = process.inputStream.bufferedReader().readText().trim()
+        if (process.waitFor() == 0 && sha.matches(Regex("[0-9a-fA-F]{6,12}"))) sha else "dev"
+    } catch (_: Exception) {
+        "dev"
+    }
+}
+
+val gitShortSha = resolveGitShortSha()
+
 android {
     namespace = "com.andblink.displayoffset"
     compileSdk = 36
@@ -12,9 +27,30 @@ android {
         minSdk = 31
         targetSdk = 36
         versionCode = 1
-        versionName = "0.1.0"
+        versionName = "0.1.0-$gitShortSha"
+
+        buildConfigField("String", "GIT_SHA", "\"$gitShortSha\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    signingConfigs {
+        getByName("debug") {
+            val ciKeystorePath = System.getenv("DEBUG_KEYSTORE_PATH")
+            val ciStorePass = System.getenv("DEBUG_KEYSTORE_PASSWORD")
+            val ciKeyAlias = System.getenv("DEBUG_KEY_ALIAS")
+            if (!ciKeystorePath.isNullOrBlank() &&
+                !ciStorePass.isNullOrBlank() &&
+                !ciKeyAlias.isNullOrBlank() &&
+                file(ciKeystorePath).exists()
+            ) {
+                storeFile = file(ciKeystorePath)
+                storeType = "PKCS12"
+                storePassword = ciStorePass
+                keyAlias = ciKeyAlias
+                keyPassword = ciStorePass
+            }
+        }
     }
 
     buildTypes {

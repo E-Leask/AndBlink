@@ -82,6 +82,16 @@ Shizuku DisplayOffsetUserService (UID 2000 shell / UID 0 root)
 
 ## Building & Testing
 
+### GitHub Actions CI & ADB Install Script
+Every push to `master` runs unit tests (`testDebugUnitTest`) and builds `AndBlink-debug-apk` via [.github/workflows/android-ci.yml](.github/workflows/android-ci.yml). To download and install the latest successful CI APK onto your phone over Wireless ADB:
+
+```bash
+./scripts/install-latest.sh -c <PHONE_IP>:<CONNECT_PORT> --launch
+```
+
+Optional repository secrets (`DEBUG_KEYSTORE_BASE64`, `DEBUG_KEYSTORE_PASSWORD`, `DEBUG_KEY_ALIAS`) can be set on GitHub to keep a consistent debug signing key across CI builds; otherwise `install-latest.sh` automatically handles signature changes by reinstalling cleanly.
+
+### Local Gradle Build
 ```powershell
 # Run unit tests (coordinate math + hotkey/controller translation)
 .\gradlew.bat testDebugUnitTest
