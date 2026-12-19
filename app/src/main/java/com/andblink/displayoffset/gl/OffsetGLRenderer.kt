@@ -44,6 +44,9 @@ class OffsetGLRenderer(
     private val stMatrix = FloatArray(16)
     private val frameAvailable = AtomicBoolean(false)
 
+    private var surfaceBufferWidth: Int = 0
+    private var surfaceBufferHeight: Int = 0
+
     @Volatile
     var viewportWidth: Int = 1920
         private set
@@ -121,6 +124,8 @@ class OffsetGLRenderer(
             setDefaultBufferSize(state.virtualWidth, state.virtualHeight)
             setOnFrameAvailableListener(this@OffsetGLRenderer)
         }
+        surfaceBufferWidth = state.virtualWidth
+        surfaceBufferHeight = state.virtualHeight
         val surface = Surface(st)
         surfaceTexture = st
         outputSurface = surface
@@ -143,6 +148,13 @@ class OffsetGLRenderer(
 
     override fun onDrawFrame(gl: GL10?) {
         val st = surfaceTexture ?: return
+        val state = offsetStore.current
+        if (state.virtualWidth != surfaceBufferWidth || state.virtualHeight != surfaceBufferHeight) {
+            st.setDefaultBufferSize(state.virtualWidth, state.virtualHeight)
+            surfaceBufferWidth = state.virtualWidth
+            surfaceBufferHeight = state.virtualHeight
+            Log.i(TAG, "Updated SurfaceTexture buffer size to ${surfaceBufferWidth}x${surfaceBufferHeight}")
+        }
         if (frameAvailable.compareAndSet(true, false)) {
             runCatching { st.updateTexImage() }
         }
@@ -151,7 +163,6 @@ class OffsetGLRenderer(
         // Pure black background — turns OLED pixels completely off on display glasses
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
 
-        val state = offsetStore.current
         val rect = InputCoordinateMapper.computeDisplayRect(
             viewportWidth = viewportWidth,
             viewportHeight = viewportHeight,
@@ -247,6 +258,8 @@ class OffsetGLRenderer(
         outputSurface = null
         runCatching { surfaceTexture?.release() }
         surfaceTexture = null
+        surfaceBufferWidth = 0
+        surfaceBufferHeight = 0
     }
 
     private fun buildProgram(vertexSrc: String, fragmentSrc: String): Int {

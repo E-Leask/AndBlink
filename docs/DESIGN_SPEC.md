@@ -92,11 +92,11 @@ The app has two surfaces: the **Phone Companion Dashboard** (`MainActivity`, org
 - When no external display is connected, displays inline guidance (*"Plug in USB-C Display Glasses and select Desktop or Mirror on Android's prompt, or use Local Preview"*) and disables **Start on Glasses**.
 
 #### Configuration Controls
-- **Resolution & DPI Selector:** Chooses virtual desktop size and density:
-  - `1920 × 1080 (200 dpi)` (default)
-  - `1920 × 1080 (160 dpi — Desktop Dense)`
-  - `1600 × 900 (180 dpi)`
-  - `1280 × 720 (160 dpi)`
+- **Resolution & DPI Selector:** Chooses virtual desktop size and density (1:1 native pixel fits inside `1920 × 1080`, supporting live resize when a session is active):
+  - **16:9:** `1920 × 1080 (200 dpi)` (default), `1920 × 1080 (160 dpi — Desktop Dense)`, `1600 × 900 (180 dpi)`, `1280 × 720 (160 dpi)`
+  - **16:10:** `1728 × 1080 (200 dpi — Full Height)`, `1728 × 1080 (160 dpi — Desktop Dense)`, `1680 × 1050 (190 dpi)`, `1440 × 900 (180 dpi)`, `1280 × 800 (160 dpi)`
+  - **4:3:** `1440 × 1080 (200 dpi — Full Height)`, `1440 × 1080 (160 dpi — Desktop Dense)`, `1280 × 960 (180 dpi)`, `1024 × 768 (160 dpi)`
+  - **5:4:** `1350 × 1080 (200 dpi — Full Height)`, `1350 × 1080 (160 dpi — Desktop Dense)`, `1280 × 1024 (190 dpi)`, `960 × 768 (160 dpi)`
 - **Desktop UI Switch (`showSystemDecorations`):**
   - **`ON` (default):** Requests Android's Desktop Mode wallpaper, launcher, and taskbar automatically inside `VirtualDisplay V`.
   - **`OFF`:** Omits system decorations so `VirtualDisplay V` starts as a clean blank `#000000` canvas (visible inside the guide border) until an app is launched onto it via **Card 4 → Pick App…**.

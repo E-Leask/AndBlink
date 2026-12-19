@@ -22,6 +22,7 @@ import com.andblink.displayoffset.R
 import com.andblink.displayoffset.databinding.ActivityMainBinding
 import com.andblink.displayoffset.input.OffsetCommand
 import com.andblink.displayoffset.input.OffsetInputController
+import com.andblink.displayoffset.model.ResolutionPreset
 import com.andblink.displayoffset.shizuku.ShizukuConnectionState
 import com.andblink.displayoffset.shizuku.ShizukuSessionManager
 import com.andblink.displayoffset.state.OffsetStore
@@ -68,12 +69,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private val resolutionPresets = listOf(
-        Triple("1920 × 1080 (200 dpi)", 1920 to 1080, 200),
-        Triple("1920 × 1080 (160 dpi — Desktop Dense)", 1920 to 1080, 160),
-        Triple("1600 × 900 (180 dpi)", 1600 to 900, 180),
-        Triple("1280 × 720 (160 dpi)", 1280 to 720, 160)
-    )
+    private val resolutionPresets = ResolutionPreset.DEFAULT_PRESETS
 
     private val displayListener = object : DisplayManager.DisplayListener {
         override fun onDisplayAdded(displayId: Int) = refreshConnectedDisplays()
@@ -139,30 +135,51 @@ class MainActivity : AppCompatActivity() {
         }
 
         // Resolution spinner
-        val labels = resolutionPresets.map { it.first }
+        val labels = resolutionPresets.map { it.label }
         binding.spinnerResolution.adapter = ArrayAdapter(
             this,
             android.R.layout.simple_spinner_dropdown_item,
             labels
         )
         val cur = offsetStore.current
-        val initialIdx = resolutionPresets.indexOfFirst {
-            it.second.first == cur.virtualWidth &&
-                it.second.second == cur.virtualHeight &&
-                it.third == cur.virtualDpi
-        }.takeIf { it >= 0 } ?: 0
+        val initialIdx = ResolutionPreset.findMatchingIndex(
+            width = cur.virtualWidth,
+            height = cur.virtualHeight,
+            dpi = cur.virtualDpi
+        )
         binding.spinnerResolution.setSelection(initialIdx)
         binding.switchDecorations.isChecked = cur.showSystemDecorations
 
         binding.spinnerResolution.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
-                val (_, size, dpi) = resolutionPresets[position]
+                val preset = resolutionPresets[position]
+                val prev = offsetStore.current
+                val changed = prev.virtualWidth != preset.width ||
+                    prev.virtualHeight != preset.height ||
+                    prev.virtualDpi != preset.dpi
                 offsetStore.setVirtualDisplayConfig(
-                    width = size.first,
-                    height = size.second,
-                    dpi = dpi,
+                    width = preset.width,
+                    height = preset.height,
+                    dpi = preset.dpi,
                     showSystemDecorations = binding.switchDecorations.isChecked
                 )
+                if (changed && prev.activeVirtualDisplayId >= 0) {
+                    lifecycleScope.launch(Dispatchers.IO) {
+                        val resized = shizukuManager.resizeVirtualDisplay(
+                            width = preset.width,
+                            height = preset.height,
+                            dpi = preset.dpi
+                        )
+                        withContext(Dispatchers.Main) {
+                            val msg = if (resized) {
+                                "Resized virtual display to ${preset.width}×${preset.height} (${preset.aspectRatio})"
+                            } else {
+                                "Saved ${preset.width}×${preset.height} — restart session to apply"
+                            }
+                            Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
             }
 
             override fun onNothingSelected(parent: AdapterView<*>?) = Unit

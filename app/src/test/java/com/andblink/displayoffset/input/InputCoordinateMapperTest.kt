@@ -98,5 +98,48 @@ class InputCoordinateMapperTest {
         assertEquals(960f, center.x, 0.1f)
         assertEquals(540f, center.y, 0.1f)
     }
+
+    @Test
+    fun non16x9VirtualDisplays_centerOneToOneInside1080pExternalMonitor() {
+        // 4:3 (1440x1080) inside 1920x1080 -> 240px pillarbox margin on each side
+        val rect4x3 = InputCoordinateMapper.computeDisplayRect(
+            viewportWidth = 1920,
+            viewportHeight = 1080,
+            virtualWidth = 1440,
+            virtualHeight = 1080,
+            offsetX = 0f,
+            offsetY = 0f,
+            scale = 1.0f,
+            fitToViewport = false
+        )
+        assertEquals(240f, rect4x3.leftPx, 0.001f)
+        assertEquals(0f, rect4x3.topPx, 0.001f)
+        assertEquals(1680f, rect4x3.rightPx, 0.001f)
+        assertEquals(1080f, rect4x3.bottomPx, 0.001f)
+
+        val leftMargin = InputCoordinateMapper.mapPointToVirtual(100f, 540f, rect4x3, 1440, 1080)
+        assertFalse(leftMargin.insideVirtualDisplay)
+
+        val origin = InputCoordinateMapper.mapPointToVirtual(240f, 0f, rect4x3, 1440, 1080)
+        assertTrue(origin.insideVirtualDisplay)
+        assertEquals(0f, origin.x, 0.001f)
+        assertEquals(0f, origin.y, 0.001f)
+
+        // 5:4 (1280x1024) inside 1920x1080 -> centered with 320px horizontal, 28px vertical margins
+        val rect5x4 = InputCoordinateMapper.computeDisplayRect(
+            viewportWidth = 1920,
+            viewportHeight = 1080,
+            virtualWidth = 1280,
+            virtualHeight = 1024,
+            offsetX = 0f,
+            offsetY = 0f,
+            scale = 1.0f,
+            fitToViewport = false
+        )
+        assertEquals(320f, rect5x4.leftPx, 0.001f)
+        assertEquals(28f, rect5x4.topPx, 0.001f)
+        assertEquals(1600f, rect5x4.rightPx, 0.001f)
+        assertEquals(1052f, rect5x4.bottomPx, 0.001f)
+    }
 }
 

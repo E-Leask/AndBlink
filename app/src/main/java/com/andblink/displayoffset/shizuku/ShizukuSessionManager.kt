@@ -236,6 +236,20 @@ class ShizukuSessionManager(private val context: Context) {
         return runCatching { svc.setVirtualDisplaySurface(surface) }.getOrDefault(false)
     }
 
+    fun resizeVirtualDisplay(width: Int, height: Int, dpi: Int): Boolean {
+        val svc = service ?: return false
+        return runCatching {
+            val ok = svc.resizeVirtualDisplay(width, height, dpi)
+            if (ok) {
+                refreshServiceSummary()
+            }
+            ok
+        }.getOrElse { err ->
+            Log.e(TAG, "resizeVirtualDisplay IPC failed", err)
+            false
+        }
+    }
+
     fun destroyVirtualDisplay() {
         runCatching { service?.destroyVirtualDisplay() }
         refreshServiceSummary()
