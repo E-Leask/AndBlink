@@ -13,7 +13,6 @@ import android.os.Build
 import android.os.IBinder
 import android.provider.Settings
 import android.util.Log
-import android.view.WindowManager
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
@@ -22,7 +21,7 @@ import com.andblink.displayoffset.R
 import com.andblink.displayoffset.shizuku.ShizukuConnectionState
 import com.andblink.displayoffset.shizuku.ShizukuSessionManager
 import com.andblink.displayoffset.state.OffsetStore
-import com.andblink.displayoffset.ui.GlassesPresentation
+import com.andblink.displayoffset.ui.GlassesOverlayHost
 import com.andblink.displayoffset.ui.MainActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -32,7 +31,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
 /**
- * Foreground service that owns [GlassesPresentation] and keeps the virtual desktop session alive
+ * Foreground service that owns [GlassesOverlayHost] and keeps the virtual desktop session alive
  * on the physical Display Glasses even when the user switches away from [MainActivity] or closes it
  * to use other apps on the phone display.
  */
@@ -46,7 +45,7 @@ class GlassesSessionService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var stateObserverJob: Job? = null
 
-    private var glassesPresentation: GlassesPresentation? = null
+    private var glassesOverlayHost: GlassesOverlayHost? = null
     private var activeGlassesDisplayId: Int = -1
     private var activeGlassesName: String = "Display Glasses"
 
@@ -87,11 +86,11 @@ class GlassesSessionService : Service() {
             return START_NOT_STICKY
         }
 
-        startPresentationOnDisplay(glassesDisplayId)
+        startOverlayOnDisplay(glassesDisplayId)
         return START_NOT_STICKY
     }
 
-    private fun startPresentationOnDisplay(glassesDisplayId: Int) {
+    private fun startOverlayOnDisplay(glassesDisplayId: Int) {
         val glassesDisplay = displayManager.getDisplay(glassesDisplayId)
         if (glassesDisplay == null) {
             Toast.makeText(this, "Display Glasses (#$glassesDisplayId) no longer connected", Toast.LENGTH_SHORT).show()
@@ -115,47 +114,38 @@ class GlassesSessionService : Service() {
             return
         }
 
-        dismissActivePresentation()
+        dismissActiveOverlay()
 
         try {
-            // Create a TYPE_APPLICATION_OVERLAY window context scoped to the external glasses display
-            // so the Presentation is decoupled from MainActivity's lifecycle and display.
-            val windowContext = createWindowContext(
-                glassesDisplay,
-                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-                null
-            )
-
-            var createdPresentation: GlassesPresentation? = null
-            val presentation = GlassesPresentation(
-                outerContext = windowContext,
+            var createdHost: GlassesOverlayHost? = null
+            val host = GlassesOverlayHost(
+                serviceContext = this,
                 glassesDisplay = glassesDisplay,
                 offsetStore = offsetStore,
                 shizukuManager = shizukuManager,
-                useOverlayWindowType = true,
                 onSessionEnded = {
-                    if (glassesPresentation === createdPresentation) {
-                        glassesPresentation = null
+                    if (glassesOverlayHost === createdHost) {
+                        glassesOverlayHost = null
                         activeGlassesDisplayId = -1
                         stopSessionAndSelf()
                     }
                 }
             )
-            createdPresentation = presentation
-            glassesPresentation = presentation
+            createdHost = host
+            glassesOverlayHost = host
             activeGlassesDisplayId = glassesDisplay.displayId
             activeGlassesName = glassesDisplay.name
-            presentation.show()
+            host.show()
 
             observeSessionForNotification()
             Toast.makeText(this, "Started on ${glassesDisplay.name}", Toast.LENGTH_SHORT).show()
         } catch (t: Throwable) {
-            Log.e(TAG, "Failed to open overlay Presentation on display #$glassesDisplayId", t)
-            glassesPresentation = null
+            Log.e(TAG, "Failed to open overlay on display #$glassesDisplayId", t)
+            glassesOverlayHost = null
             activeGlassesDisplayId = -1
             Toast.makeText(
                 this,
-                "Failed to open Presentation on glasses: ${t.message}",
+                "Failed to open glasses overlay: ${t.message}",
                 Toast.LENGTH_LONG
             ).show()
             stopSessionAndSelf()
@@ -178,18 +168,17 @@ class GlassesSessionService : Service() {
         }
     }
 
-    private fun dismissActivePresentation() {
-        val active = glassesPresentation ?: return
-        glassesPresentation = null
+    private fun dismissActiveOverlay() {
+        val active = glassesOverlayHost ?: return
+        glassesOverlayHost = null
         activeGlassesDisplayId = -1
         runCatching { active.teardown() }
-        runCatching { active.dismiss() }
     }
 
     private fun stopSessionAndSelf() {
         stateObserverJob?.cancel()
         stateObserverJob = null
-        dismissActivePresentation()
+        dismissActiveOverlay()
         if (offsetStore.current.activeVirtualDisplayId >= 0) {
             shizukuManager.destroyVirtualDisplay()
             offsetStore.setActiveSession(-1, -1)
@@ -261,7 +250,7 @@ class GlassesSessionService : Service() {
         displayManager.unregisterDisplayListener(displayListener)
         stateObserverJob?.cancel()
         serviceScope.cancel()
-        dismissActivePresentation()
+        dismissActiveOverlay()
         super.onDestroy()
     }
 

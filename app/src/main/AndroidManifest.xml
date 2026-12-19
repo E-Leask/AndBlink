@@ -45,7 +45,7 @@
             android:theme="@style/Theme.AndBlink.GlassesFullscreen"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|keyboard|keyboardHidden|navigation|uiMode" />
 
-        <!-- Foreground service hosting GlassesPresentation so the session survives phone app switches -->
+        <!-- Foreground service hosting GlassesOverlayHost so the session survives phone app switches -->
         <service
             android:name=".service.GlassesSessionService"
             android:exported="false"
