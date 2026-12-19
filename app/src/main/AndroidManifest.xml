@@ -6,6 +6,10 @@
         android:required="true" />
 
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
     <queries>
         <package android:name="moe.shizuku.privileged.api" />
@@ -40,6 +44,16 @@
             android:resizeableActivity="true"
             android:theme="@style/Theme.AndBlink.GlassesFullscreen"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|keyboard|keyboardHidden|navigation|uiMode" />
+
+        <!-- Foreground service hosting GlassesPresentation so the session survives phone app switches -->
+        <service
+            android:name=".service.GlassesSessionService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Keeps the shifted Android Desktop Mode virtual display active on external USB-C display glasses while the user uses other apps on the phone." />
+        </service>
 
         <!-- Required by dev.rikka.shizuku:provider so Shizuku can deliver its binder to AndBlink -->
         <provider

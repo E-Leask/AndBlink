@@ -1,9 +1,13 @@
 package com.andblink.displayoffset.ui
 
-import android.app.ActivityOptions
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.hardware.display.DisplayManager
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.view.Choreographer
 import android.view.Display
 import android.view.KeyEvent
@@ -11,12 +15,10 @@ import android.view.MotionEvent
 import android.view.View
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
-import android.widget.CheckBox
-import android.widget.LinearLayout
-import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
@@ -27,6 +29,7 @@ import com.andblink.displayoffset.databinding.ActivityMainBinding
 import com.andblink.displayoffset.input.OffsetCommand
 import com.andblink.displayoffset.input.OffsetInputController
 import com.andblink.displayoffset.model.ResolutionPreset
+import com.andblink.displayoffset.service.GlassesSessionService
 import com.andblink.displayoffset.shizuku.ShizukuConnectionState
 import com.andblink.displayoffset.shizuku.ShizukuSessionManager
 import com.andblink.displayoffset.state.OffsetStore
@@ -50,7 +53,6 @@ class MainActivity : AppCompatActivity() {
 
     private val inputController = OffsetInputController()
     private var detectedGlassesDisplay: Display? = null
-    private var glassesPresentation: GlassesPresentation? = null
 
     private var stickVx = 0f
     private var stickVy = 0f
@@ -94,15 +96,6 @@ class MainActivity : AppCompatActivity() {
         setupControls()
         observeState()
         refreshConnectedDisplays()
-
-        if (intent.getBooleanExtra(EXTRA_MOVED_TO_DEFAULT_DISPLAY, false)) {
-            intent.removeExtra(EXTRA_MOVED_TO_DEFAULT_DISPLAY)
-            Toast.makeText(
-                this,
-                "Opened on Display #0 — tap Start on Glasses",
-                Toast.LENGTH_SHORT
-            ).show()
-        }
     }
 
     override fun onStart() {
@@ -211,7 +204,7 @@ class MainActivity : AppCompatActivity() {
             startLocalPreview()
         }
         binding.btnStopSession.setOnClickListener {
-            dismissGlassesPresentation()
+            GlassesSessionService.stop(this)
             lifecycleScope.launch(Dispatchers.IO) {
                 shizukuManager.destroyVirtualDisplay()
                 withContext(Dispatchers.Main) {
@@ -376,122 +369,42 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        val currentDisplayId = display?.displayId ?: Display.DEFAULT_DISPLAY
-        if (currentDisplayId == glasses.displayId) {
-            if (offsetStore.current.autoMoveToDefaultDisplay) {
-                openOnDefaultDisplay()
-            } else {
-                showWrongDisplayDialog(glasses)
-            }
-            return
-        }
-
-        dismissGlassesPresentation()
-
-        try {
-            // Attach a borderless Presentation directly to Display G so Android 17 Desktop
-            // Windowing does not wrap our compositor in a freeform window with a title bar.
-            val presentation = GlassesPresentation(
-                outerContext = this,
-                glassesDisplay = glasses,
-                offsetStore = offsetStore,
-                shizukuManager = shizukuManager,
-                onSessionEnded = {
-                    if (glassesPresentation != null) {
-                        glassesPresentation = null
-                    }
+        lifecycleScope.launch {
+            if (!Settings.canDrawOverlays(this@MainActivity)) {
+                withContext(Dispatchers.IO) {
+                    shizukuManager.grantOverlayPermission(packageName)
                 }
-            )
-            glassesPresentation = presentation
-            presentation.show()
-            Toast.makeText(this, "Started on ${glasses.name}", Toast.LENGTH_SHORT).show()
-        } catch (t: Throwable) {
-            glassesPresentation = null
-            Toast.makeText(
-                this,
-                "Failed to open Presentation on glasses: ${t.message}",
-                Toast.LENGTH_LONG
-            ).show()
-        }
-    }
-
-    private fun showWrongDisplayDialog(glasses: Display) {
-        val density = resources.displayMetrics.density
-        val padH = (24 * density).toInt()
-        val padTop = (16 * density).toInt()
-        val padBottom = (4 * density).toInt()
-        val spacing = (12 * density).toInt()
-
-        val container = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(padH, padTop, padH, padBottom)
-        }
-
-        val messageView = TextView(this).apply {
-            text = "AndBlink is currently open on ${glasses.name} (Display #${glasses.displayId}). " +
-                "To start the glasses presentation, AndBlink needs to be open on a different display " +
-                "(such as your phone screen, Display #0)."
-            textSize = 14f
-        }
-        container.addView(messageView)
-
-        val dontAskCheckBox = CheckBox(this).apply {
-            text = "Don't ask again"
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                topMargin = spacing
             }
-        }
-        container.addView(dontAskCheckBox)
 
-        AlertDialog.Builder(this)
-            .setTitle("Open on Different Display")
-            .setView(container)
-            .setPositiveButton("Open on Display #0") { _, _ ->
-                if (dontAskCheckBox.isChecked) {
-                    offsetStore.setAutoMoveToDefaultDisplay(true)
-                }
-                openOnDefaultDisplay()
+            if (!Settings.canDrawOverlays(this@MainActivity)) {
+                Toast.makeText(
+                    this@MainActivity,
+                    "Enable 'Display over other apps' so the glasses desktop stays active in the background",
+                    Toast.LENGTH_LONG
+                ).show()
+                val settingsIntent = Intent(
+                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:$packageName")
+                )
+                runCatching { startActivity(settingsIntent) }
+                return@launch
             }
-            .setNegativeButton("Cancel", null)
-            .show()
-    }
 
-    private fun openOnDefaultDisplay() {
-        val launchIntent = Intent(this, MainActivity::class.java).apply {
-            addFlags(
-                Intent.FLAG_ACTIVITY_NEW_TASK or
-                    Intent.FLAG_ACTIVITY_MULTIPLE_TASK
-            )
-            putExtra(EXTRA_MOVED_TO_DEFAULT_DISPLAY, true)
-        }
-        val options = ActivityOptions.makeBasic().apply {
-            launchDisplayId = Display.DEFAULT_DISPLAY
-        }
-        try {
-            startActivity(launchIntent, options.toBundle())
-            finishAndRemoveTask()
-        } catch (t: Throwable) {
-            Toast.makeText(
-                this,
-                "Could not open on Display #0: ${t.message}",
-                Toast.LENGTH_LONG
-            ).show()
-        }
-    }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ContextCompat.checkSelfPermission(
+                    this@MainActivity,
+                    Manifest.permission.POST_NOTIFICATIONS
+                ) != PackageManager.PERMISSION_GRANTED
+            ) {
+                ActivityCompat.requestPermissions(
+                    this@MainActivity,
+                    arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                    REQUEST_POST_NOTIFICATIONS
+                )
+            }
 
-    private fun dismissGlassesPresentation() {
-        val active = glassesPresentation ?: return
-        glassesPresentation = null
-        runCatching { active.teardown() }
-        runCatching { active.dismiss() }
-    }
-
-    override fun onDestroy() {
-        dismissGlassesPresentation()
-        super.onDestroy()
+            GlassesSessionService.start(this@MainActivity, glasses.displayId)
+        }
     }
 
     private fun startLocalPreview() {
@@ -600,7 +513,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     companion object {
-        private const val EXTRA_MOVED_TO_DEFAULT_DISPLAY = "extra_moved_to_default_display"
+        private const val REQUEST_POST_NOTIFICATIONS = 2001
     }
 }
 

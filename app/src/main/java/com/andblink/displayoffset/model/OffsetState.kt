@@ -34,8 +34,6 @@ data class OffsetState(
     val virtualDpi: Int = 200,
     /** Request Android system decorations / Desktop Mode taskbar on the virtual display. */
     val showSystemDecorations: Boolean = true,
-    /** Skip the wrong-display prompt and automatically reopen MainActivity on Display #0. */
-    val autoMoveToDefaultDisplay: Boolean = false,
     /** Active virtual display ID created by the Shizuku service (-1 if inactive). */
     val activeVirtualDisplayId: Int = -1,
     /** Target physical glasses display ID (-1 for local preview mode on phone). */

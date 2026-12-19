@@ -45,8 +45,15 @@ class GlassesPresentation(
     private val glassesDisplay: Display,
     private val offsetStore: OffsetStore,
     private val shizukuManager: ShizukuSessionManager,
+    private val useOverlayWindowType: Boolean = false,
     private val onSessionEnded: () -> Unit
 ) : Presentation(outerContext, glassesDisplay, R.style.Theme_AndBlink_GlassesFullscreen) {
+
+    init {
+        if (useOverlayWindowType) {
+            window?.setType(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)
+        }
+    }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
@@ -121,6 +128,9 @@ class GlassesPresentation(
 
     private fun configureFullscreenWindow() {
         val win = window ?: return
+        if (useOverlayWindowType) {
+            win.setType(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)
+        }
         win.setBackgroundDrawable(ColorDrawable(Color.BLACK))
         win.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         win.addFlags(

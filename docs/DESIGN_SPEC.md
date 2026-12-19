@@ -102,9 +102,9 @@ The app has two surfaces: the **Phone Companion Dashboard** (`MainActivity`, org
   - **`OFF`:** Omits system decorations so `VirtualDisplay V` starts as a clean blank `#000000` canvas (visible inside the guide border) until an app is launched onto it via **Card 4 → Pick App…**.
 
 #### Session Actions
-- **Start on Glasses:** Displays `GlassesPresentation` (`android.app.Presentation`) directly on the detected glasses `Display G` with `fitToViewport = false` (1:1 native pixel mapping), bypassing Android 17's Desktop Windowing freeform frame and title bar to render 100% edge-to-edge over `#000000` black while keeping `MainActivity` live on the phone screen.
+- **Start on Glasses:** Starts `GlassesSessionService` (a `specialUse` Foreground Service with an ongoing status notification & quick **Stop** action) which hosts `GlassesPresentation` on `Display G` using a `TYPE_APPLICATION_OVERLAY` window context (`SYSTEM_ALERT_WINDOW`, auto-granted via Shizuku when possible with an Android Settings fallback). Renders 1:1 native pixels (`fitToViewport = false`) edge-to-edge over `#000000` black and stays alive even when switching away from or closing `MainActivity` on the phone.
 - **Local Preview:** Launches `GlassesOutputActivity` on the phone's primary display with `fitToViewport = true` so the user can test Desktop Mode, OpenGL shifting, and input remapping without glasses attached.
-- **Stop Virtual Display:** Dismisses `GlassesPresentation` (if active), destroys the active `VirtualDisplay` via Shizuku, and resets session status to `Inactive`.
+- **Stop Virtual Display:** Stops `GlassesSessionService` (dismissing `GlassesPresentation`), destroys the active `VirtualDisplay` via Shizuku, and resets session status to `Inactive`.
 
 ---
 
@@ -147,10 +147,11 @@ The app has two surfaces: the **Phone Companion Dashboard** (`MainActivity`, org
 **Purpose:** Render the shifted desktop on the Display Glasses at minimal latency with pure-black OLED masking, bypassing Android 17 freeform window chrome.
 
 #### Output Hosts
-- **Physical Display Glasses (`Display G`) → `GlassesPresentation` (`android.app.Presentation`):**
-  - Attached directly to `Display G` using `Theme.AndBlink.GlassesFullscreen`, `FLAG_LAYOUT_IN_SCREEN | FLAG_LAYOUT_NO_LIMITS | FLAG_KEEP_SCREEN_ON`, `LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES`, `setCancelable(false)` (so Back key forwards to the virtual desktop instead of closing the glasses view), and immersive `WindowInsetsControllerCompat.hide(systemBars())`.
-  - Renders 1:1 native pixels (`fitToViewport = false`) edge-to-edge over `Display G` with no title bar or freeform border, while keeping `MainActivity` active on the phone screen.
-  - Automatically tears down and destroys `VirtualDisplay V` if the glasses are unplugged (`onDisplayRemoved()`) or **Stop Virtual Display** is tapped.
+- **Physical Display Glasses (`Display G`) → `GlassesSessionService` + `GlassesPresentation` (`TYPE_APPLICATION_OVERLAY`):**
+  - Owned by `GlassesSessionService` (a `specialUse` Foreground Service with an ongoing notification and **Stop** action) via `createWindowContext(glassesDisplay, TYPE_APPLICATION_OVERLAY, null)` so the session survives switching apps or closing `MainActivity` on the phone, and works regardless of which display `MainActivity` is opened on.
+  - Uses `Theme.AndBlink.GlassesFullscreen`, `FLAG_LAYOUT_IN_SCREEN | FLAG_LAYOUT_NO_LIMITS | FLAG_KEEP_SCREEN_ON`, `LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES`, `setCancelable(false)` (so Back key forwards to the virtual desktop instead of closing the glasses view), and immersive `WindowInsetsControllerCompat.hide(systemBars())`.
+  - Renders 1:1 native pixels (`fitToViewport = false`) edge-to-edge over `Display G` with no title bar or freeform border.
+  - Automatically tears down, destroys `VirtualDisplay V`, and stops the foreground service if the glasses are unplugged (`onDisplayRemoved()`) or **Stop** is tapped from the notification or dashboard.
 - **Phone Local Preview (`Display 0`) → `GlassesOutputActivity`:**
   - Immersive fullscreen `Activity` on the phone screen with `fitToViewport = true` for testing without glasses connected.
 
