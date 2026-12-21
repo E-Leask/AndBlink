@@ -286,13 +286,6 @@ class ShizukuSessionManager(private val context: Context) {
         }.getOrDefault(false)
     }
 
-    fun grantOverlayPermission(packageName: String): Boolean {
-        val svc = service ?: return false
-        return runCatching {
-            svc.grantOverlayPermission(packageName)
-        }.getOrDefault(false)
-    }
-
     private fun refreshServiceSummary() {
         val svc = service ?: return
         val summary = runCatching { svc.statusSummary }.getOrNull() ?: return

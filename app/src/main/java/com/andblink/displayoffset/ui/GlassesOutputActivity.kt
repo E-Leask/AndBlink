@@ -22,6 +22,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.andblink.displayoffset.AndBlinkApplication
 import com.andblink.displayoffset.gl.GlassesGLSurfaceView
+import com.andblink.displayoffset.service.GlassesSessionService
 import com.andblink.displayoffset.shizuku.ShizukuSessionManager
 import com.andblink.displayoffset.state.OffsetStore
 import kotlinx.coroutines.Dispatchers
@@ -29,10 +30,12 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.lang.ref.WeakReference
 
 /**
- * Fullscreen OpenGL ES host launched onto the physical Display Glasses (via ActivityOptions
- * launchDisplayId) or onto the phone screen in Local Preview mode.
+ * Fullscreen OpenGL ES host launched onto the physical Display Glasses in forced fullscreen
+ * (`--windowingMode 1` via Shizuku, hiding Display G's Desktop Mode Taskbar & StatusBar) or
+ * onto the phone screen in Local Preview mode.
  */
 class GlassesOutputActivity : AppCompatActivity() {
 
@@ -56,7 +59,16 @@ class GlassesOutputActivity : AppCompatActivity() {
         fitToViewport = intent.getBooleanExtra(EXTRA_FIT_TO_VIEWPORT, false)
         targetDisplayId = intent.getIntExtra(EXTRA_TARGET_DISPLAY_ID, -1)
 
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        activeInstance = WeakReference(this)
+
+        window.addFlags(
+            WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+        )
+        window.attributes = window.attributes.apply {
+            layoutInDisplayCutoutMode =
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        }
         enterImmersiveFullscreen()
 
         val root = FrameLayout(this).apply {
@@ -96,7 +108,12 @@ class GlassesOutputActivity : AppCompatActivity() {
         root.addView(hudBadge, hudParams)
 
         setContentView(root)
+        window.decorView.post { enterImmersiveFullscreen() }
         glSurfaceView.requestFocus()
+
+        if (targetDisplayId >= 0) {
+            GlassesSessionService.ensureRunning(this, targetDisplayId)
+        }
 
         observeOffsetState()
     }
@@ -118,11 +135,12 @@ class GlassesOutputActivity : AppCompatActivity() {
             }
 
             withContext(Dispatchers.Main) {
+                if (isFinishing || isDestroyed) return@withContext
                 if (displayId >= 0) {
                     virtualDisplayCreated = true
                     offsetStore.setActiveSession(displayId, targetDisplayId)
                     showTransientHud(
-                        "Virtual Desktop #$displayId active (${state.virtualWidth}x${state.virtualHeight}) — Ctrl+Alt+Arrows to offset"
+                        "Virtual Desktop #$displayId active (${state.virtualWidth}×${state.virtualHeight}) — Ctrl+Alt+Arrows to offset"
                     )
                 } else {
                     Log.e(TAG, "Failed to create VirtualDisplay via Shizuku")
@@ -144,6 +162,7 @@ class GlassesOutputActivity : AppCompatActivity() {
 
     private fun showTransientHud(message: String) {
         runOnUiThread {
+            if (isFinishing || isDestroyed) return@runOnUiThread
             hudBadge.text = message
             hudBadge.visibility = View.VISIBLE
             hudBadge.alpha = 1f
@@ -164,7 +183,9 @@ class GlassesOutputActivity : AppCompatActivity() {
         val controller = WindowInsetsControllerCompat(window, window.decorView)
         controller.systemBarsBehavior =
             WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        controller.hide(WindowInsetsCompat.Type.systemBars())
+        controller.hide(
+            WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.captionBar()
+        )
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
@@ -181,6 +202,13 @@ class GlassesOutputActivity : AppCompatActivity() {
         return super.dispatchGenericMotionEvent(ev)
     }
 
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (::glSurfaceView.isInitialized && glSurfaceView.onTouchEvent(event)) {
+            return true
+        }
+        return super.onTouchEvent(event)
+    }
+
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) {
@@ -191,16 +219,16 @@ class GlassesOutputActivity : AppCompatActivity() {
         }
     }
 
-    override fun onResume() {
-        super.onResume()
+    override fun onStart() {
+        super.onStart()
         enterImmersiveFullscreen()
         glSurfaceView.onResume()
         glSurfaceView.requestFocus()
     }
 
-    override fun onPause() {
+    override fun onStop() {
         glSurfaceView.onPause()
-        super.onPause()
+        super.onStop()
     }
 
     override fun onDestroy() {
@@ -213,6 +241,12 @@ class GlassesOutputActivity : AppCompatActivity() {
             offsetStore.setActiveSession(-1, -1)
             virtualDisplayCreated = false
         }
+        if (activeInstance?.get() === this) {
+            activeInstance = null
+            if (targetDisplayId >= 0) {
+                GlassesSessionService.stop(this)
+            }
+        }
         super.onDestroy()
     }
 
@@ -221,15 +255,27 @@ class GlassesOutputActivity : AppCompatActivity() {
         private const val EXTRA_FIT_TO_VIEWPORT = "extra_fit_to_viewport"
         private const val EXTRA_TARGET_DISPLAY_ID = "extra_target_display_id"
 
+        @Volatile
+        private var activeInstance: WeakReference<GlassesOutputActivity>? = null
+
+        fun finishActiveInstance() {
+            val activity = activeInstance?.get() ?: return
+            activity.runOnUiThread {
+                if (!activity.isFinishing && !activity.isDestroyed) {
+                    runCatching { activity.finishAndRemoveTask() }
+                        .onFailure { activity.finish() }
+                }
+            }
+        }
+
         fun createIntent(
             context: Context,
             targetDisplayId: Int,
             fitToViewport: Boolean
         ): Intent = Intent(context, GlassesOutputActivity::class.java).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
             putExtra(EXTRA_TARGET_DISPLAY_ID, targetDisplayId)
             putExtra(EXTRA_FIT_TO_VIEWPORT, fitToViewport)
         }
     }
 }
-

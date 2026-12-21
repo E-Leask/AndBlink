@@ -29,14 +29,14 @@ flowchart LR
 
     subgraph OUT["3. Output Surface & Physical Glasses"]
         FGS["GlassesSessionService\n(Foreground Service + Ongoing Notification)"]
-        OVERLAY["GlassesOverlayHost (Display G)\nWindowContext TYPE_PRESENTATION (Overlay Fallback)\nBorderless Edge-to-Edge WindowManager View"]
+        OUT_ACT["GlassesOutputActivity (Display G)\nShizuku --windowingMode 1 Fullscreen\nHides Display G Taskbar & StatusBar"]
         PREV["GlassesOutputActivity (Display 0)\nLocal Preview Mode (fitToViewport=true)"]
         DP["USB-C DP Alt Mode"]
         GLASSES["Micro-OLED Display Glasses\n#000000 Margin = Transparent / Off"]
-        FGS -->|"Owns & Keeps Alive\nin Background"| OVERLAY
-        RENDER --> OVERLAY
+        FGS -->|"Launches & Keeps Alive\nin Background"| OUT_ACT
+        RENDER --> OUT_ACT
         RENDER -.->|"Preview Mode"| PREV
-        OVERLAY --> DP --> GLASSES
+        OUT_ACT --> DP --> GLASSES
     end
 
     subgraph CTRL_PIPE["4. Offset Control Path (Dual-Focus: Phone or Glasses)"]
@@ -47,7 +47,7 @@ flowchart LR
         HID_CTRL --> OIC --> STORE
         OIC --> CHOREO --> STORE
         STORE -->|"Live OffsetState"| RECT
-        STORE -->|"requestRender() + HUD"| OVERLAY
+        STORE -->|"requestRender() + HUD"| OUT_ACT
     end
 
     subgraph INJECT["5. Reverse Desktop Input Path (G to V)"]
@@ -86,8 +86,7 @@ flowchart TB
 
         subgraph UI_PKG["ui package"]
             MAIN["MainActivity\n(Phone Companion Dashboard)"]
-            OVERLAY["GlassesOverlayHost\n(External-Display WindowManager Overlay — Display G)"]
-            PREVIEW["GlassesOutputActivity\n(Local Preview Host — Display 0)"]
+            OUT_ACT["GlassesOutputActivity\n(Fullscreen Glasses Host Display G\n& Local Preview Display 0)"]
         end
 
         subgraph GL_PKG["gl package"]
@@ -132,13 +131,11 @@ flowchart TB
     %% Hardware inputs & outputs
     PHONE --> MAIN
     KB_MOUSE --> MAIN
-    KB_MOUSE --> OVERLAY
-    KB_MOUSE --> PREVIEW
+    KB_MOUSE --> OUT_ACT
     GAMEPAD --> MAIN
-    GAMEPAD --> OVERLAY
-    GAMEPAD --> PREVIEW
-    OVERLAY -->|"Edge-to-Edge Overlay Output"| GLASSES
-    PREVIEW -.->|"Local Preview Output"| PHONE
+    GAMEPAD --> OUT_ACT
+    OUT_ACT -->|"Fullscreen --windowingMode 1 Output"| GLASSES
+    OUT_ACT -.->|"Local Preview Output"| PHONE
 
     %% App internal wiring
     APP_CLASS --> STORE
@@ -148,16 +145,13 @@ flowchart TB
     MAIN --> MGR
     MAIN --> CTRL
     MAIN -->|"startForegroundService / stopService"| FGS
-    MAIN -.->|"Launches Local Preview"| PREVIEW
-    FGS -->|"Owns lifecycle"| OVERLAY
+    MAIN -.->|"Launches Local Preview"| OUT_ACT
+    FGS -->|"Launches via Shizuku & monitors unplug"| OUT_ACT
     FGS --> STORE
     FGS --> MGR
-    OVERLAY --> GLVIEW
-    OVERLAY --> STORE
-    OVERLAY --> MGR
-    PREVIEW --> GLVIEW
-    PREVIEW --> STORE
-    PREVIEW --> MGR
+    OUT_ACT --> GLVIEW
+    OUT_ACT --> STORE
+    OUT_ACT --> MGR
     GLVIEW --> RENDERER
     GLVIEW --> CTRL
     GLVIEW --> MAPPER
@@ -173,7 +167,6 @@ flowchart TB
     MAIN -->|"Detects glasses (ignores AndBlinkDesktop)"| DM
     FGS -->|"Watches onDisplayRemoved"| DM
     FGS -->|"Ongoing Notification + Stop Action"| NM
-    OVERLAY -->|"createDisplayContext -> createWindowContext -> addView"| WM
     RENDERER <--> GLES
     SHIZ_PROV <-->|"Receives Shizuku Binder"| SHIZUKU_DAEMON
     MGR <-->|"Permission & UserService Binding"| SHIZUKU_DAEMON
@@ -188,7 +181,7 @@ flowchart TB
     BRIDGE --> SHELL_CTX
     BRIDGE -->|"Creates/Resizes VirtualDisplay\n(4-tier flag fallback)"| DM
     BRIDGE -->|"Injects remapped Key/MotionEvents\n& KEYCODE_HOME"| IM
-    SVC -->|"Launches Apps & grants SYSTEM_ALERT_WINDOW"| AM
+    SVC -->|"Launches Apps & Fullscreen GlassesOutputActivity"| AM
     DM --> DESKTOP
     IM --> DESKTOP
     AM --> DESKTOP
@@ -220,14 +213,14 @@ classDiagram
             -ShizukuSessionManager shizukuManager
             -DisplayManager displayManager
             -NotificationManager notificationManager
-            -GlassesOverlayHost glassesOverlayHost
             -Int activeGlassesDisplayId
             +onStartCommand(Intent, Int, Int) Int
             +onDestroy()
-            -startOverlayOnDisplay(Int)
+            -launchFullscreenOnGlasses(Int, String)
             -observeSessionForNotification()
             -stopSessionAndSelf()
             +start(Context, Int)$
+            +ensureRunning(Context, Int)$
             +stop(Context)$
         }
     }
@@ -251,24 +244,6 @@ classDiagram
             -showAppPickerDialog()
         }
 
-        class GlassesOverlayHost {
-            -Context displayContext
-            -Context windowContext
-            -WindowManager windowManager
-            -Display glassesDisplay
-            -OffsetStore offsetStore
-            -ShizukuSessionManager shizukuManager
-            -OverlayRootView rootView
-            -GlassesGLSurfaceView glSurfaceView
-            -TextView hudBadge
-            -Boolean virtualDisplayCreated
-            +show()
-            +teardown()
-            -enterImmersiveFullscreen(View)
-            -attachVirtualDisplayToSurface(Surface)
-            -showTransientHud(String)
-        }
-
         class GlassesOutputActivity {
             -OffsetStore offsetStore
             -ShizukuSessionManager shizukuManager
@@ -278,9 +253,12 @@ classDiagram
             +onWindowFocusChanged(Boolean)
             +dispatchKeyEvent(KeyEvent) Boolean
             +dispatchGenericMotionEvent(MotionEvent) Boolean
+            +onTouchEvent(MotionEvent) Boolean
+            -enterImmersiveFullscreen()
             -attachVirtualDisplayToSurface(Surface)
             -observeOffsetState()
             -showTransientHud(String)
+            +finishActiveInstance()$
             +createIntent(Context, Int, Boolean) Intent$
         }
     }
@@ -423,7 +401,6 @@ classDiagram
             +launchPackageOnDisplay(String, Int) Boolean
             +launchHomeOnDisplay(Int) Boolean
             +launchGlassesOutputFullscreen(Int, Boolean) Boolean
-            +grantOverlayPermission(String) Boolean
         }
 
         class ShizukuStatus {
@@ -455,7 +432,6 @@ classDiagram
             +launchPackageOnDisplay(String, Int) Boolean
             +launchHomeOnDisplay(Int) Boolean
             +launchGlassesOutputFullscreen(Int, Boolean) Boolean
-            +grantOverlayPermission(String) Boolean
         }
 
         class DisplayOffsetUserService {
@@ -469,7 +445,6 @@ classDiagram
             +launchPackageOnDisplay(String, Int) Boolean
             +launchHomeOnDisplay(Int) Boolean
             +launchGlassesOutputFullscreen(Int, Boolean) Boolean
-            +grantOverlayPermission(String) Boolean
         }
 
         class HiddenApiBridge {
@@ -562,12 +537,7 @@ classDiagram
     GlassesSessionService --> OffsetStore
     GlassesSessionService --> ShizukuSessionManager
     GlassesSessionService --> AndroidDisplayManager : watches unplug
-    GlassesSessionService *-- GlassesOverlayHost : hosts on Display G
-
-    GlassesOverlayHost --> AndroidAppFramework : DisplayContext -> WindowContext -> WindowManager
-    GlassesOverlayHost --> OffsetStore
-    GlassesOverlayHost --> ShizukuSessionManager
-    GlassesOverlayHost *-- GlassesGLSurfaceView
+    GlassesSessionService ..> GlassesOutputActivity : launches fullscreen on Display G & stops on teardown
 
     GlassesOutputActivity --> OffsetStore
     GlassesOutputActivity --> ShizukuSessionManager
@@ -607,7 +577,7 @@ classDiagram
 
 ## 4. Rendering, Input & State Subsystem (Detailed)
 
-A closer look at how both `GlassesOverlayHost` (owned by `GlassesSessionService` on Display Glasses `G`) and `GlassesOutputActivity` (Local Preview on Display `0`) host `GlassesGLSurfaceView`, the `OffsetCommand` hierarchy, and how `OffsetGLRenderer` and `GlassesGLSurfaceView` share `InputCoordinateMapper` as the single source of truth so rendered pixels and injected clicks stay 1:1 aligned across all aspect ratios and live resizes.
+A closer look at how `GlassesSessionService` and `GlassesOutputActivity` (Display Glasses `G` in `--windowingMode 1` fullscreen, or Local Preview on Display `0`) host `GlassesGLSurfaceView`, the `OffsetCommand` hierarchy, and how `OffsetGLRenderer` and `GlassesGLSurfaceView` share `InputCoordinateMapper` as the single source of truth so rendered pixels and injected clicks stay 1:1 aligned across all aspect ratios and live resizes.
 
 ```mermaid
 classDiagram
@@ -615,32 +585,17 @@ classDiagram
 
     class GlassesSessionService {
         +onStartCommand(Intent, Int, Int) Int
-        -startOverlayOnDisplay(Int)
+        -launchFullscreenOnGlasses(Int, String)
         -observeSessionForNotification()
         -stopSessionAndSelf()
-    }
-
-    class GlassesOverlayHost {
-        +show()
-        +teardown()
-        -enterImmersiveFullscreen(View)
-        -attachVirtualDisplayToSurface(Surface)
-        -showTransientHud(String)
-    }
-
-    class OverlayRootView {
-        +onAttachedToWindow()
-        +onDetachedFromWindow()
-        +onWindowFocusChanged(Boolean)
-        +dispatchKeyEvent(KeyEvent) Boolean
-        +dispatchGenericMotionEvent(MotionEvent) Boolean
-        +onTouchEvent(MotionEvent) Boolean
     }
 
     class GlassesOutputActivity {
         +onWindowFocusChanged(Boolean)
         +dispatchKeyEvent(KeyEvent) Boolean
         +dispatchGenericMotionEvent(MotionEvent) Boolean
+        +onTouchEvent(MotionEvent) Boolean
+        +finishActiveInstance()$
     }
 
     class GlassesGLSurfaceView {
@@ -759,10 +714,8 @@ classDiagram
     OffsetCommand <|.. ToggleOffsetLock
     OffsetCommand <|.. ContinuousVelocity
 
-    GlassesSessionService *-- GlassesOverlayHost
-    GlassesOverlayHost *-- OverlayRootView : inner FrameLayout
-    GlassesOverlayHost *-- GlassesGLSurfaceView : fitToViewport = false
-    GlassesOutputActivity *-- GlassesGLSurfaceView : fitToViewport = true
+    GlassesSessionService ..> GlassesOutputActivity : launches fullscreen on Display G
+    GlassesOutputActivity *-- GlassesGLSurfaceView : fitToViewport = false on G / true on 0
     GlassesGLSurfaceView *-- OffsetGLRenderer
     GlassesGLSurfaceView *-- OffsetInputController
     GlassesGLSurfaceView --> InputCoordinateMapper : remaps MotionEvent
@@ -774,7 +727,7 @@ classDiagram
 
     ExternalGL_Input <|.. OffsetGLRenderer
     ExternalGL_Input <-- GlassesGLSurfaceView : VSync & raw input
-    ExternalGL_Input <-- GlassesOverlayHost : addView & systemBars hide
+    ExternalGL_Input <-- GlassesOutputActivity : systemBars & captionBar hide
 ```
 
 ---
@@ -824,7 +777,6 @@ classDiagram
         +launchPackageOnDisplay(packageName, targetDisplayId) Boolean
         +launchHomeOnDisplay(targetDisplayId) Boolean
         +launchGlassesOutputFullscreen(glassesDisplayId, fitToViewport) Boolean
-        +grantOverlayPermission(packageName) Boolean
     }
 
     class DisplayOffsetUserService {
@@ -911,7 +863,7 @@ sequenceDiagram
     actor User
     participant Main as MainActivity (Phone)
     participant FGS as GlassesSessionService (Foreground Service)
-    participant Host as GlassesOverlayHost (Display G)
+    participant Host as GlassesOutputActivity (Display G)
     participant GLView as GlassesGLSurfaceView
     participant Renderer as OffsetGLRenderer
     participant Store as OffsetStore
@@ -922,14 +874,12 @@ sequenceDiagram
 
     %% Session Startup
     User->>Main: Tap "Start on Glasses"
-    opt SYSTEM_ALERT_WINDOW not yet granted
-        Main->>Shizuku: grantOverlayPermission(packageName)
-        Shizuku->>Svc: Binder IPC: appops set SYSTEM_ALERT_WINDOW allow
-    end
     Main->>FGS: startForegroundService(ACTION_START, displayId = G)
     FGS->>Android: startForeground(SPECIAL_USE) + ongoing notification (with Stop action)
-    FGS->>Host: new GlassesOverlayHost(service, display = G).show()
-    Host->>Android: createDisplayContext(G) -> createWindowContext(TYPE_PRESENTATION) -> WindowManager.addView()
+    FGS->>Shizuku: launchGlassesOutputFullscreen(displayId = G, fitToViewport = false)
+    Shizuku->>Svc: Binder IPC: am start --display G --windowingMode 1 GlassesOutputActivity
+    Svc->>Android: Launch GlassesOutputActivity in WINDOWING_MODE_FULLSCREEN (independent taskAffinity)
+    Android->>Host: Hide Display G Taskbar & StatusBar via WindowInsetsControllerCompat
     Host->>GLView: Create GLSurfaceView (fitToViewport = false) & OffsetGLRenderer
     Renderer->>Renderer: onSurfaceCreated() creates SurfaceTexture + Surface
     Renderer-->>Host: onSurfaceReady(surface)
@@ -977,9 +927,8 @@ sequenceDiagram
     %% Teardown
     alt Stop Button (App or Notification) or Glasses Unplugged (onDisplayRemoved)
         User->>FGS: Tap "Stop" (Dashboard or Notification) or unplug USB-C glasses
-        FGS->>Host: teardown()
+        FGS->>Host: finishActiveInstance()
         Host->>GLView: onPause() & releaseRenderer()
-        Host->>Android: WindowManager.removeViewImmediate(rootView)
         Host->>Shizuku: destroyVirtualDisplay()
         Shizuku->>Svc: Release VirtualDisplay V
         Host->>Store: setActiveSession(-1, -1)

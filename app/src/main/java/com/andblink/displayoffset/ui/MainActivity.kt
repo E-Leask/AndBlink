@@ -4,10 +4,8 @@ import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.hardware.display.DisplayManager
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.provider.Settings
 import android.view.Choreographer
 import android.view.Display
 import android.view.KeyEvent
@@ -187,6 +185,7 @@ class MainActivity : AppCompatActivity() {
         }
         binding.btnStopSession.setOnClickListener {
             GlassesSessionService.stop(this)
+            GlassesOutputActivity.finishActiveInstance()
             lifecycleScope.launch(Dispatchers.IO) {
                 shizukuManager.destroyVirtualDisplay()
                 withContext(Dispatchers.Main) {
@@ -499,44 +498,20 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        lifecycleScope.launch {
-            if (!Settings.canDrawOverlays(this@MainActivity)) {
-                withContext(Dispatchers.IO) {
-                    shizukuManager.grantOverlayPermission(packageName)
-                }
-            }
-
-            if (!GlassesOverlayHost.supportsPublicPresentation(glasses) &&
-                !Settings.canDrawOverlays(this@MainActivity)
-            ) {
-                Toast.makeText(
-                    this@MainActivity,
-                    "Enable 'Display over other apps' so the glasses desktop stays active in the background",
-                    Toast.LENGTH_LONG
-                ).show()
-                val settingsIntent = Intent(
-                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                    Uri.parse("package:$packageName")
-                )
-                runCatching { startActivity(settingsIntent) }
-                return@launch
-            }
-
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                ContextCompat.checkSelfPermission(
-                    this@MainActivity,
-                    Manifest.permission.POST_NOTIFICATIONS
-                ) != PackageManager.PERMISSION_GRANTED
-            ) {
-                ActivityCompat.requestPermissions(
-                    this@MainActivity,
-                    arrayOf(Manifest.permission.POST_NOTIFICATIONS),
-                    REQUEST_POST_NOTIFICATIONS
-                )
-            }
-
-            GlassesSessionService.start(this@MainActivity, glasses.displayId)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            ActivityCompat.requestPermissions(
+                this,
+                arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                REQUEST_POST_NOTIFICATIONS
+            )
         }
+
+        GlassesSessionService.start(this, glasses.displayId)
     }
 
     private fun startLocalPreview() {

@@ -215,21 +215,6 @@ class DisplayOffsetUserService : IDisplayOffsetService.Stub {
         }
     }
 
-    override fun grantOverlayPermission(packageName: String?): Boolean {
-        if (packageName.isNullOrBlank()) return false
-        return try {
-            val proc = Runtime.getRuntime().exec(
-                arrayOf("appops", "set", packageName, "SYSTEM_ALERT_WINDOW", "allow")
-            )
-            val exitCode = proc.waitFor()
-            Log.i(TAG, "appops set $packageName SYSTEM_ALERT_WINDOW allow -> exit=$exitCode")
-            exitCode == 0
-        } catch (t: Throwable) {
-            Log.e(TAG, "grantOverlayPermission failed for $packageName", t)
-            false
-        }
-    }
-
     private fun releaseInternal() {
         try {
             virtualDisplay?.release()

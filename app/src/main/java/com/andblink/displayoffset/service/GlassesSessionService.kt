@@ -1,5 +1,6 @@
 package com.andblink.displayoffset.service
 
+import android.app.ActivityOptions
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -11,7 +12,6 @@ import android.content.pm.ServiceInfo
 import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.IBinder
-import android.provider.Settings
 import android.util.Log
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
@@ -21,7 +21,7 @@ import com.andblink.displayoffset.R
 import com.andblink.displayoffset.shizuku.ShizukuConnectionState
 import com.andblink.displayoffset.shizuku.ShizukuSessionManager
 import com.andblink.displayoffset.state.OffsetStore
-import com.andblink.displayoffset.ui.GlassesOverlayHost
+import com.andblink.displayoffset.ui.GlassesOutputActivity
 import com.andblink.displayoffset.ui.MainActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -29,11 +29,13 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
- * Foreground service that owns [GlassesOverlayHost] and keeps the virtual desktop session alive
- * on the physical Display Glasses even when the user switches away from [MainActivity] or closes it
- * to use other apps on the phone display.
+ * Foreground service that launches [GlassesOutputActivity] onto the physical Display Glasses in
+ * true fullscreen (`--windowingMode 1` via Shizuku, hiding Display G's Desktop Mode Taskbar and
+ * StatusBar), keeps the app process out of Android's Cached Apps Freezer / LMK while the user
+ * switches apps on the phone screen, and tears down cleanly on Stop or display unplug.
  */
 class GlassesSessionService : Service() {
 
@@ -44,8 +46,8 @@ class GlassesSessionService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var stateObserverJob: Job? = null
+    private var launchJob: Job? = null
 
-    private var glassesOverlayHost: GlassesOverlayHost? = null
     private var activeGlassesDisplayId: Int = -1
     private var activeGlassesName: String = "Display Glasses"
 
@@ -76,7 +78,7 @@ class GlassesSessionService : Service() {
             return START_NOT_STICKY
         }
 
-        // Always promote immediately to satisfy Android's 5-second startForegroundService() contract
+        // Promote immediately to satisfy Android's 5-second startForegroundService() contract
         promoteToForeground("Starting glasses desktop…")
 
         val glassesDisplayId = intent?.getIntExtra(EXTRA_GLASSES_DISPLAY_ID, -1) ?: -1
@@ -86,69 +88,71 @@ class GlassesSessionService : Service() {
             return START_NOT_STICKY
         }
 
-        startOverlayOnDisplay(glassesDisplayId)
+        val shouldLaunchActivity = intent?.getBooleanExtra(EXTRA_LAUNCH_ACTIVITY, true) ?: true
+        val glassesDisplay = displayManager.getDisplay(glassesDisplayId)
+        if (glassesDisplay == null) {
+            Toast.makeText(
+                this,
+                "Display Glasses (#$glassesDisplayId) no longer connected",
+                Toast.LENGTH_SHORT
+            ).show()
+            stopSessionAndSelf()
+            return START_NOT_STICKY
+        }
+
+        activeGlassesDisplayId = glassesDisplay.displayId
+        activeGlassesName = glassesDisplay.name
+        observeSessionForNotification()
+
+        if (shouldLaunchActivity) {
+            launchFullscreenOnGlasses(glassesDisplay.displayId, glassesDisplay.name)
+        }
+
         return START_NOT_STICKY
     }
 
-    private fun startOverlayOnDisplay(glassesDisplayId: Int) {
-        val glassesDisplay = displayManager.getDisplay(glassesDisplayId)
-        if (glassesDisplay == null) {
-            Toast.makeText(this, "Display Glasses (#$glassesDisplayId) no longer connected", Toast.LENGTH_SHORT).show()
-            stopSessionAndSelf()
-            return
-        }
-
-        if (!GlassesOverlayHost.supportsPublicPresentation(glassesDisplay) && !Settings.canDrawOverlays(this)) {
-            Toast.makeText(
-                this,
-                "Display over other apps permission is required to host the glasses session",
-                Toast.LENGTH_LONG
-            ).show()
-            stopSessionAndSelf()
-            return
-        }
-
+    private fun launchFullscreenOnGlasses(glassesDisplayId: Int, displayName: String) {
         if (shizukuManager.status.value.connectionState != ShizukuConnectionState.CONNECTED) {
             Toast.makeText(this, "Shizuku is not connected", Toast.LENGTH_SHORT).show()
             stopSessionAndSelf()
             return
         }
 
-        dismissActiveOverlay()
+        launchJob?.cancel()
+        launchJob = serviceScope.launch {
+            val launchedViaShizuku = withContext(Dispatchers.IO) {
+                shizukuManager.launchGlassesOutputFullscreen(
+                    glassesDisplayId = glassesDisplayId,
+                    fitToViewport = false
+                )
+            }
 
-        try {
-            var createdHost: GlassesOverlayHost? = null
-            val host = GlassesOverlayHost(
-                serviceContext = this,
-                glassesDisplay = glassesDisplay,
-                offsetStore = offsetStore,
-                shizukuManager = shizukuManager,
-                onSessionEnded = {
-                    if (glassesOverlayHost === createdHost) {
-                        glassesOverlayHost = null
-                        activeGlassesDisplayId = -1
-                        stopSessionAndSelf()
-                    }
-                }
+            if (launchedViaShizuku) {
+                Toast.makeText(this@GlassesSessionService, "Started on $displayName", Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+
+            Log.w(TAG, "Shizuku fullscreen launch failed for display #$glassesDisplayId; falling back to ActivityOptions")
+            val intent = GlassesOutputActivity.createIntent(
+                context = this@GlassesSessionService,
+                targetDisplayId = glassesDisplayId,
+                fitToViewport = false
             )
-            createdHost = host
-            glassesOverlayHost = host
-            activeGlassesDisplayId = glassesDisplay.displayId
-            activeGlassesName = glassesDisplay.name
-            host.show()
-
-            observeSessionForNotification()
-            Toast.makeText(this, "Started on ${glassesDisplay.name}", Toast.LENGTH_SHORT).show()
-        } catch (t: Throwable) {
-            Log.e(TAG, "Failed to open overlay on display #$glassesDisplayId", t)
-            glassesOverlayHost = null
-            activeGlassesDisplayId = -1
-            Toast.makeText(
-                this,
-                "Failed to open glasses overlay: ${t.message}",
-                Toast.LENGTH_LONG
-            ).show()
-            stopSessionAndSelf()
+            val options = ActivityOptions.makeBasic().apply {
+                launchDisplayId = glassesDisplayId
+            }
+            try {
+                startActivity(intent, options.toBundle())
+                Toast.makeText(this@GlassesSessionService, "Started on $displayName", Toast.LENGTH_SHORT).show()
+            } catch (t: Throwable) {
+                Log.e(TAG, "Fallback launch on display #$glassesDisplayId failed", t)
+                Toast.makeText(
+                    this@GlassesSessionService,
+                    "Failed to launch on glasses: ${t.message}",
+                    Toast.LENGTH_LONG
+                ).show()
+                stopSessionAndSelf()
+            }
         }
     }
 
@@ -168,17 +172,15 @@ class GlassesSessionService : Service() {
         }
     }
 
-    private fun dismissActiveOverlay() {
-        val active = glassesOverlayHost ?: return
-        glassesOverlayHost = null
-        activeGlassesDisplayId = -1
-        runCatching { active.teardown() }
-    }
-
     private fun stopSessionAndSelf() {
+        launchJob?.cancel()
+        launchJob = null
         stateObserverJob?.cancel()
         stateObserverJob = null
-        dismissActiveOverlay()
+        activeGlassesDisplayId = -1
+
+        GlassesOutputActivity.finishActiveInstance()
+
         if (offsetStore.current.activeVirtualDisplayId >= 0) {
             shizukuManager.destroyVirtualDisplay()
             offsetStore.setActiveSession(-1, -1)
@@ -248,9 +250,10 @@ class GlassesSessionService : Service() {
 
     override fun onDestroy() {
         displayManager.unregisterDisplayListener(displayListener)
+        launchJob?.cancel()
         stateObserverJob?.cancel()
         serviceScope.cancel()
-        dismissActiveOverlay()
+        GlassesOutputActivity.finishActiveInstance()
         super.onDestroy()
     }
 
@@ -264,11 +267,22 @@ class GlassesSessionService : Service() {
         private const val ACTION_START = "com.andblink.displayoffset.action.START_GLASSES_SESSION"
         private const val ACTION_STOP = "com.andblink.displayoffset.action.STOP_GLASSES_SESSION"
         private const val EXTRA_GLASSES_DISPLAY_ID = "extra_glasses_display_id"
+        private const val EXTRA_LAUNCH_ACTIVITY = "extra_launch_activity"
 
         fun start(context: Context, glassesDisplayId: Int) {
             val intent = Intent(context, GlassesSessionService::class.java).apply {
                 action = ACTION_START
                 putExtra(EXTRA_GLASSES_DISPLAY_ID, glassesDisplayId)
+                putExtra(EXTRA_LAUNCH_ACTIVITY, true)
+            }
+            ContextCompat.startForegroundService(context, intent)
+        }
+
+        fun ensureRunning(context: Context, glassesDisplayId: Int) {
+            val intent = Intent(context, GlassesSessionService::class.java).apply {
+                action = ACTION_START
+                putExtra(EXTRA_GLASSES_DISPLAY_ID, glassesDisplayId)
+                putExtra(EXTRA_LAUNCH_ACTIVITY, false)
             }
             ContextCompat.startForegroundService(context, intent)
         }

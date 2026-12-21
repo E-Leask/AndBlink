@@ -73,11 +73,5 @@ interface IDisplayOffsetService {
      * (--windowingMode 1) so Android 17 Desktop Mode does not wrap it in a freeform window.
      */
     boolean launchGlassesOutputFullscreen(int glassesDisplayId, boolean fitToViewport) = 11;
-
-    /**
-     * Grants SYSTEM_ALERT_WINDOW (Display over other apps) via appops so the foreground
-     * service can host the glasses Presentation across background app switches.
-     */
-    boolean grantOverlayPermission(String packageName) = 12;
 }
 

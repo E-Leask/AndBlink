@@ -84,9 +84,7 @@ The app has two surfaces: the **Phone Companion Dashboard** (`MainActivity`, org
 **Purpose:** Detect connected USB-C Display Glasses, configure the virtual desktop, and start/stop the offset session.
 
 #### External Display Detection & Connection Flow (Agreed)
-- **Android System Prompt:** When Display Glasses are connected over USB-C DP Alt Mode, select **`Desktop`** or **`Mirror`** (never `Cancel`). Because AndBlink renders onto `Display G` using `GlassesSessionService` + `GlassesOverlayHost` (`TYPE_APPLICATION_OVERLAY` via external-display `WindowContext`) rather than a freeform Activity, it bypasses Android 17's Desktop Windowing frame and renders edge-to-edge over `Display G` in both modes:
-  - **`Desktop`:** Keeps full mouse/keyboard traversal onto `Display G` while `GlassesOverlayHost` covers `Display G` edge-to-edge.
-  - **`Mirror`:** Eliminates any physical Desktop taskbar on `Display G` completely while `GlassesOverlayHost` overrides the mirror with our independent shifted `VirtualDisplay V`.
+- **Android System Prompt:** When Display Glasses are connected over USB-C DP Alt Mode, select **`Desktop`** (recommended for independent mouse/keyboard traversal) or **`Mirror`** (never `Cancel`). Because `GlassesSessionService` launches `GlassesOutputActivity` onto `Display G` via Shizuku with `--windowingMode 1` (`WINDOWING_MODE_FULLSCREEN`), Android 17 honors fullscreen mode outside the freeform Desk container, takes over `mSystemUiControllingWindow`, and hides Display G's physical Desktop Taskbar and StatusBar completely.
 - **Display Scanning:** Subscribes to `DisplayManager.DisplayListener` while `MainActivity` is active, filtering out `Display.DEFAULT_DISPLAY` (phone screen) and AndBlink's own `activeVirtualDisplayId`.
 - When an external physical display is detected, displays its name, display ID, native resolution, and refresh rate in green and enables **Start on Glasses**.
 - When no external display is connected, displays inline guidance (*"Plug in USB-C Display Glasses and select Desktop or Mirror on Android's prompt, or use Local Preview"*) and disables **Start on Glasses**.
@@ -100,9 +98,9 @@ The app has two surfaces: the **Phone Companion Dashboard** (`MainActivity`, org
   - **`OFF`:** Omits system decorations so `VirtualDisplay V` starts as a clean blank `#000000` canvas (visible inside the guide border) until an app is launched onto it via **Card 4 → Pick App…**.
 
 #### Session Actions
-- **Start on Glasses:** Starts `GlassesSessionService` (a `specialUse` Foreground Service with an ongoing status notification & quick **Stop** action) which attaches `GlassesOverlayHost` directly to `Display G`'s `WindowManager` via `createDisplayContext -> createWindowContext(TYPE_PRESENTATION)` (with `TYPE_APPLICATION_OVERLAY` fallback). Using `TYPE_PRESENTATION` allows `WindowInsetsController.hide(systemBars())` to hide Display G's underlying Desktop Mode Taskbar and StatusBar while still rendering 1:1 native pixels (`fitToViewport = false`) edge-to-edge over `#000000` black and surviving app switches or closing `MainActivity` on the phone.
+- **Start on Glasses:** Starts `GlassesSessionService` (a `specialUse` Foreground Service with an ongoing status notification & quick **Stop** action) and launches `GlassesOutputActivity` onto `Display G` via Shizuku (`am start --display <G> --windowingMode 1`, `fitToViewport = false`). Because it runs in true `WINDOWING_MODE_FULLSCREEN` in an independent `taskAffinity` on Display G while the Foreground Service keeps the process unfrozen, it hides Display G's Desktop Mode Taskbar & StatusBar, has zero freeform title bar, and stays alive when switching apps or closing `MainActivity` on the phone.
 - **Local Preview:** Launches `GlassesOutputActivity` on the phone's primary display with `fitToViewport = true` so the user can test Desktop Mode, OpenGL shifting, and input remapping without glasses attached.
-- **Stop Virtual Display:** Stops `GlassesSessionService` (removing `GlassesOverlayHost`), destroys the active `VirtualDisplay` via Shizuku, and resets session status to `Inactive`.
+- **Stop Virtual Display:** Stops `GlassesSessionService`, finishes `GlassesOutputActivity`, destroys the active `VirtualDisplay` via Shizuku, and resets session status to `Inactive`.
 
 ---
 
@@ -140,16 +138,16 @@ The app has two surfaces: the **Phone Companion Dashboard** (`MainActivity`, org
 
 ---
 
-### Section 5: Glasses Output Screen (`GlassesSessionService` / `GlassesOverlayHost` & `GlassesOutputActivity` / `OffsetGLRenderer`)
+### Section 5: Glasses Output Screen (`GlassesSessionService` & `GlassesOutputActivity` / `OffsetGLRenderer`)
 
-**Purpose:** Render the shifted desktop on the Display Glasses at minimal latency with pure-black OLED masking, bypassing Android 17 freeform window chrome.
+**Purpose:** Render the shifted desktop on the Display Glasses at minimal latency with pure-black OLED masking, bypassing Android 17 freeform window chrome and hiding Display G's Desktop Taskbar & StatusBar.
 
 #### Output Hosts
-- **Physical Display Glasses (`Display G`) → `GlassesSessionService` + `GlassesOverlayHost` (`TYPE_APPLICATION_OVERLAY`):**
-  - Owned by `GlassesSessionService` (a `specialUse` Foreground Service with an ongoing notification and **Stop** action) via `createDisplayContext(glassesDisplay).createWindowContext(TYPE_APPLICATION_OVERLAY, null)` and `WindowManager.addView(...)` so the session survives switching apps or closing `MainActivity` on the phone, and works regardless of which display `MainActivity` is opened on.
-  - Uses `FLAG_LAYOUT_IN_SCREEN | FLAG_LAYOUT_NO_LIMITS | FLAG_KEEP_SCREEN_ON`, `fitInsetsTypes = 0`, `LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES`, `PixelFormat.OPAQUE`, and `windowInsetsController.hide(WindowInsets.Type.systemBars())` to cover `Display G` 100% edge-to-edge with no title bar, status bar, or taskbar chrome.
-  - Renders 1:1 native pixels (`fitToViewport = false`) edge-to-edge over `Display G`.
-  - Automatically tears down, destroys `VirtualDisplay V`, and stops the foreground service if the glasses are unplugged (`onDisplayRemoved()`) or **Stop** is tapped from the notification or dashboard.
+- **Physical Display Glasses (`Display G`) → `GlassesSessionService` + `GlassesOutputActivity` (`--windowingMode 1`):**
+  - Launched onto `Display G` by `GlassesSessionService` via Shizuku `am start --display <G> --windowingMode 1` (`WINDOWING_MODE_FULLSCREEN`) in its own `taskAffinity` (`com.andblink.displayoffset.glasses`), keeping it independent of `MainActivity` on Display 0.
+  - Because it runs in true fullscreen mode, Android 17 makes it `mTopFullscreenOpaqueWindowState` and `mSystemUiControllingWindow` on Display G—so `WindowInsetsControllerCompat.hide(systemBars() | captionBar())` hides Display G's physical Desktop Taskbar, StatusBar, and window header completely.
+  - `GlassesSessionService` (`specialUse` Foreground Service with ongoing notification + **Stop** action) keeps the process out of Android's Cached Apps Freezer / LMK while you use other apps on Display 0, and automatically tears down if Display G is unplugged (`onDisplayRemoved()`).
+  - Renders 1:1 native pixels (`fitToViewport = false`) edge-to-edge over pure `#000000` black.
 - **Phone Local Preview (`Display 0`) → `GlassesOutputActivity`:**
   - Immersive fullscreen `Activity` on the phone screen with `fitToViewport = true` for testing without glasses connected.
 
@@ -220,5 +218,5 @@ The items below are **not yet finalized**—let's align on the desired behavior 
 7. **Configurable Tuning & Custom Hotkeys:**
    - Should we expose UI sliders/fields for `stepPx`, `coarseStepPx`, `stickSpeedPxPerSec`, preset labels, and customizable modifier keys (e.g., `Meta` vs `Ctrl+Alt`)?
 
-*(Previously open item **Background Persistence / Notification** is now implemented via `GlassesSessionService` + `GlassesOverlayHost`.)*
+*(Previously open item **Background Persistence / Notification** is now implemented via `GlassesSessionService` + fullscreen `GlassesOutputActivity`.)*
 

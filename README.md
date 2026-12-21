@@ -18,7 +18,7 @@ OffsetGLRenderer (OpenGL ES 2.0 GL_TEXTURE_EXTERNAL_OES)
     │  shifts quad by (offsetX, offsetY) px + optional scale over #000000 black
     ▼
 GlassesSessionService (Foreground Service + ongoing notification / Stop action)
-  └─ GlassesOverlayHost (WindowContext TYPE_PRESENTATION on Display Glasses G, overlay fallback)
+  └─ GlassesOutputActivity on Display Glasses G (Shizuku --windowingMode 1, hides Desktop Taskbar & StatusBar)
   └─ (or GlassesOutputActivity for Local Preview on Phone Display 0)
     │  captures keyboard hotkeys & Bluetooth controller inputs
     │  remaps mouse/hover/scroll/touch (G → V) via InputCoordinateMapper
@@ -28,8 +28,8 @@ Shizuku DisplayOffsetUserService (UID 2000 shell / UID 0 root)
 ```
 
 ### Key Components
-- **`service/GlassesSessionService.kt` & `ui/GlassesOverlayHost.kt`** — `specialUse` Foreground Service with an ongoing status notification & **Stop** action that hosts `GlassesGLSurfaceView` directly on `Display G`'s `WindowManager` via `createDisplayContext -> createWindowContext(TYPE_APPLICATION_OVERLAY)`. Survives switching apps or closing `MainActivity` on the phone and works regardless of which display `MainActivity` was launched on.
-- **`shizuku/DisplayOffsetUserService.kt` & `HiddenApiBridge.kt`** — Runs as a Shizuku `UserService` with a UID-aware `ShellContextWrapper` (`com.android.shell` for ADB UID 2000). Uses a 4-tier progressive `VirtualDisplay` flag fallback for Android 15–17, supports live `resizeVirtualDisplay`, auto-grants `SYSTEM_ALERT_WINDOW` via `appops`, injects `KEYCODE_HOME` directly into `V`, and launches apps via `am start --display`.
+- **`service/GlassesSessionService.kt` & `ui/GlassesOutputActivity.kt`** — `specialUse` Foreground Service with an ongoing status notification & **Stop** action that launches `GlassesOutputActivity` onto `Display G` via Shizuku (`am start --display <G> --windowingMode 1`, true fullscreen outside the Desktop Mode freeform container so Android hides Display G's Taskbar and StatusBar). Lives in an independent `taskAffinity` on Display G while the Foreground Service prevents Android's Cached Apps Freezer / LMK from freezing or killing the session when switching apps on the phone.
+- **`shizuku/DisplayOffsetUserService.kt` & `HiddenApiBridge.kt`** — Runs as a Shizuku `UserService` with a UID-aware `ShellContextWrapper` (`com.android.shell` for ADB UID 2000). Uses a 4-tier progressive `VirtualDisplay` flag fallback for Android 15–17, supports live `resizeVirtualDisplay`, launches `GlassesOutputActivity` in forced fullscreen (`--windowingMode 1`), injects `KEYCODE_HOME` directly into `V`, and launches apps via `am start --display`.
 - **`gl/OffsetGLRenderer.kt`** — Zero-copy external OES `SurfaceTexture` renderer using `RENDERMODE_WHEN_DIRTY` (1-frame turnaround, minimal idle GPU usage), dynamic `SurfaceTexture` buffer resizing for live aspect-ratio switching, and a toggleable cyan/amber alignment border.
 - **`model/ResolutionPreset.kt`** — Curated 16:9, 16:10, 3:2, 4:3, and 5:4 virtual display presets (quick 1-tap full-1080p-height ratio chips + "More…" dialog for smaller presets, custom W×H, and DPI).
 - **`input/InputCoordinateMapper.kt`** — Single source of truth for the rendered desktop rectangle so visual pixels and injected mouse/touch clicks stay 1:1 aligned at any offset, aspect ratio, or zoom.
