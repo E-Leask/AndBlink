@@ -760,7 +760,6 @@ classDiagram
         +launchPackageOnDisplay(String, Int) Boolean
         +launchHomeOnDisplay(Int) Boolean
         +launchGlassesOutputFullscreen(Int, Boolean) Boolean
-        +grantOverlayPermission(String) Boolean
     }
 
     class IDisplayOffsetService {
