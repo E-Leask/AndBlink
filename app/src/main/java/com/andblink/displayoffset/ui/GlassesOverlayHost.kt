@@ -71,7 +71,7 @@ class GlassesOverlayHost(
 
         val candidateTypes = buildList {
             if (supportsPublicPresentation(glassesDisplay)) {
-                add(WindowManager.LayoutParams.TYPE_PRESENTATION)
+                add(TYPE_PRESENTATION)
             }
             if (Settings.canDrawOverlays(serviceContext)) {
                 add(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)
@@ -305,6 +305,8 @@ class GlassesOverlayHost(
 
     companion object {
         private const val TAG = "GlassesOverlayHost"
+        // WindowManager.LayoutParams.TYPE_PRESENTATION (@hide in SDK: FIRST_SYSTEM_WINDOW + 37 = 2037)
+        private const val TYPE_PRESENTATION = WindowManager.LayoutParams.FIRST_SYSTEM_WINDOW + 37
 
         fun supportsPublicPresentation(display: Display): Boolean {
             val flags = display.flags
