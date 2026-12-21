@@ -12,20 +12,19 @@ import android.view.Choreographer
 import android.view.Display
 import android.view.KeyEvent
 import android.view.MotionEvent
-import android.view.View
-import android.widget.AdapterView
-import android.widget.ArrayAdapter
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.andblink.displayoffset.AndBlinkApplication
 import com.andblink.displayoffset.R
 import com.andblink.displayoffset.databinding.ActivityMainBinding
+import com.andblink.displayoffset.databinding.DialogResolutionPickerBinding
 import com.andblink.displayoffset.input.OffsetCommand
 import com.andblink.displayoffset.input.OffsetInputController
 import com.andblink.displayoffset.model.ResolutionPreset
@@ -33,6 +32,7 @@ import com.andblink.displayoffset.service.GlassesSessionService
 import com.andblink.displayoffset.shizuku.ShizukuConnectionState
 import com.andblink.displayoffset.shizuku.ShizukuSessionManager
 import com.andblink.displayoffset.state.OffsetStore
+import com.google.android.material.chip.Chip
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -75,7 +75,17 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private val resolutionPresets = ResolutionPreset.DEFAULT_PRESETS
+    private val quickRatioChips: List<Pair<Chip, ResolutionPreset>> by lazy {
+        val presets = ResolutionPreset.FULL_HEIGHT_RATIO_PRESETS
+        listOf(
+            binding.chipRatio16x9 to presets[0],
+            binding.chipRatio16x10 to presets[1],
+            binding.chipRatio3x2 to presets[2],
+            binding.chipRatio4x3 to presets[3],
+            binding.chipRatio5x4 to presets[4]
+        )
+    }
+    private var updatingRatioChips = false
 
     private val displayListener = object : DisplayManager.DisplayListener {
         override fun onDisplayAdded(displayId: Int) = refreshConnectedDisplays()
@@ -140,55 +150,27 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, status.detail, Toast.LENGTH_SHORT).show()
         }
 
-        // Resolution spinner
-        val labels = resolutionPresets.map { it.label }
-        binding.spinnerResolution.adapter = ArrayAdapter(
-            this,
-            android.R.layout.simple_spinner_dropdown_item,
-            labels
-        )
+        // Quick full-height ratio chips + More/Custom dialog
         val cur = offsetStore.current
-        val initialIdx = ResolutionPreset.findMatchingIndex(
-            width = cur.virtualWidth,
-            height = cur.virtualHeight,
-            dpi = cur.virtualDpi
-        )
-        binding.spinnerResolution.setSelection(initialIdx)
         binding.switchDecorations.isChecked = cur.showSystemDecorations
+        syncResolutionUi(cur.virtualWidth, cur.virtualHeight, cur.virtualDpi)
 
-        binding.spinnerResolution.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
-                val preset = resolutionPresets[position]
-                val prev = offsetStore.current
-                val changed = prev.virtualWidth != preset.width ||
-                    prev.virtualHeight != preset.height ||
-                    prev.virtualDpi != preset.dpi
-                offsetStore.setVirtualDisplayConfig(
+        quickRatioChips.forEach { (chip, preset) ->
+            chip.setOnClickListener {
+                if (updatingRatioChips) return@setOnClickListener
+                val currentDpi = offsetStore.current.virtualDpi
+                applyResolutionConfig(
                     width = preset.width,
                     height = preset.height,
-                    dpi = preset.dpi,
-                    showSystemDecorations = binding.switchDecorations.isChecked
+                    dpi = currentDpi
                 )
-                if (changed && prev.activeVirtualDisplayId >= 0) {
-                    lifecycleScope.launch(Dispatchers.IO) {
-                        val resized = shizukuManager.resizeVirtualDisplay(
-                            width = preset.width,
-                            height = preset.height,
-                            dpi = preset.dpi
-                        )
-                        withContext(Dispatchers.Main) {
-                            val msg = if (resized) {
-                                "Resized virtual display to ${preset.width}×${preset.height} (${preset.aspectRatio})"
-                            } else {
-                                "Saved ${preset.width}×${preset.height} — restart session to apply"
-                            }
-                            Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
-                        }
-                    }
-                }
             }
-
-            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+        }
+        binding.chipRatioMore.setOnClickListener {
+            showCustomResolutionDialog()
+        }
+        binding.txtResolutionSummary.setOnClickListener {
+            showCustomResolutionDialog()
         }
 
         binding.switchDecorations.setOnCheckedChangeListener { _, isChecked ->
@@ -316,6 +298,7 @@ class MainActivity : AppCompatActivity() {
 
                 launch {
                     offsetStore.state.collect { s ->
+                        syncResolutionUi(s.virtualWidth, s.virtualHeight, s.virtualDpi)
                         binding.txtOffsetReadout.text =
                             "X: ${s.offsetX.toInt()} px   Y: ${s.offsetY.toInt()} px   Scale: ${(s.scale * 100).toInt()}%"
                         binding.txtModeFlags.text =
@@ -334,6 +317,153 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+    }
+
+    private fun syncResolutionUi(width: Int, height: Int, dpi: Int) {
+        binding.txtResolutionSummary.text = ResolutionPreset.formatSummary(width, height, dpi)
+        updatingRatioChips = true
+        val matchingChip = quickRatioChips.firstOrNull { (_, preset) ->
+            preset.width == width && preset.height == height
+        }?.first
+        if (matchingChip != null) {
+            if (!matchingChip.isChecked) {
+                matchingChip.isChecked = true
+            }
+        } else {
+            binding.chipGroupRatios.clearCheck()
+        }
+        updatingRatioChips = false
+    }
+
+    private fun applyResolutionConfig(width: Int, height: Int, dpi: Int) {
+        val normWidth = ResolutionPreset.normalizeEvenDimension(
+            width,
+            ResolutionPreset.MIN_WIDTH,
+            ResolutionPreset.MAX_WIDTH
+        )
+        val normHeight = ResolutionPreset.normalizeEvenDimension(
+            height,
+            ResolutionPreset.MIN_HEIGHT,
+            ResolutionPreset.MAX_HEIGHT
+        )
+        val normDpi = dpi.coerceIn(ResolutionPreset.MIN_DPI, ResolutionPreset.MAX_DPI)
+
+        val prev = offsetStore.current
+        val changed = prev.virtualWidth != normWidth ||
+            prev.virtualHeight != normHeight ||
+            prev.virtualDpi != normDpi
+
+        offsetStore.setVirtualDisplayConfig(
+            width = normWidth,
+            height = normHeight,
+            dpi = normDpi,
+            showSystemDecorations = binding.switchDecorations.isChecked
+        )
+        syncResolutionUi(normWidth, normHeight, normDpi)
+
+        if (changed && prev.activeVirtualDisplayId >= 0) {
+            val ratioLabel = ResolutionPreset.formatAspectRatio(normWidth, normHeight)
+            lifecycleScope.launch(Dispatchers.IO) {
+                val resized = shizukuManager.resizeVirtualDisplay(
+                    width = normWidth,
+                    height = normHeight,
+                    dpi = normDpi
+                )
+                withContext(Dispatchers.Main) {
+                    val msg = if (resized) {
+                        "Resized virtual display to ${normWidth}×${normHeight} ($ratioLabel, $normDpi dpi)"
+                    } else {
+                        "Saved ${normWidth}×${normHeight} — restart session to apply"
+                    }
+                    Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
+    private fun showCustomResolutionDialog() {
+        val dialogBinding = DialogResolutionPickerBinding.inflate(layoutInflater)
+        val cur = offsetStore.current
+
+        dialogBinding.editCustomWidth.setText(cur.virtualWidth.toString())
+        dialogBinding.editCustomHeight.setText(cur.virtualHeight.toString())
+        dialogBinding.editCustomDpi.setText(cur.virtualDpi.toString())
+
+        fun updateAspectReadout() {
+            val w = dialogBinding.editCustomWidth.text?.toString()?.toIntOrNull() ?: 0
+            val h = dialogBinding.editCustomHeight.text?.toString()?.toIntOrNull() ?: 0
+            val ratioText = if (w > 0 && h > 0) {
+                ResolutionPreset.formatAspectRatio(w, h)
+            } else {
+                "—"
+            }
+            dialogBinding.txtCustomAspectReadout.text = "Aspect ratio: $ratioText"
+        }
+        updateAspectReadout()
+
+        dialogBinding.editCustomWidth.doAfterTextChanged { updateAspectReadout() }
+        dialogBinding.editCustomHeight.doAfterTextChanged { updateAspectReadout() }
+
+        val dpiChips = listOf(
+            dialogBinding.chipDpi160 to 160,
+            dialogBinding.chipDpi200 to 200,
+            dialogBinding.chipDpi240 to 240
+        )
+        var updatingDpi = false
+        fun syncDpiChips(dpi: Int) {
+            updatingDpi = true
+            val match = dpiChips.firstOrNull { it.second == dpi }?.first
+            if (match != null) {
+                match.isChecked = true
+            } else {
+                dialogBinding.chipGroupDpi.clearCheck()
+            }
+            updatingDpi = false
+        }
+        syncDpiChips(cur.virtualDpi)
+
+        dpiChips.forEach { (chip, dpiVal) ->
+            chip.setOnClickListener {
+                if (updatingDpi) return@setOnClickListener
+                updatingDpi = true
+                dialogBinding.editCustomDpi.setText(dpiVal.toString())
+                updatingDpi = false
+            }
+        }
+        dialogBinding.editCustomDpi.doAfterTextChanged { text ->
+            if (updatingDpi) return@doAfterTextChanged
+            val parsed = text?.toString()?.toIntOrNull() ?: -1
+            syncDpiChips(parsed)
+        }
+
+        // Populate smaller presets (tap to fill Width, Height, and suggested DPI)
+        ResolutionPreset.COMPACT_PRESETS.forEach { preset ->
+            val chip = Chip(this).apply {
+                text = preset.compactLabel
+                isCheckable = false
+                setOnClickListener {
+                    dialogBinding.editCustomWidth.setText(preset.width.toString())
+                    dialogBinding.editCustomHeight.setText(preset.height.toString())
+                    dialogBinding.editCustomDpi.setText(preset.dpi.toString())
+                }
+            }
+            dialogBinding.chipGroupCompactPresets.addView(chip)
+        }
+
+        AlertDialog.Builder(this)
+            .setTitle("More / Custom Resolution")
+            .setView(dialogBinding.root)
+            .setPositiveButton("Apply") { _, _ ->
+                val w = dialogBinding.editCustomWidth.text?.toString()?.toIntOrNull()
+                    ?: cur.virtualWidth
+                val h = dialogBinding.editCustomHeight.text?.toString()?.toIntOrNull()
+                    ?: cur.virtualHeight
+                val d = dialogBinding.editCustomDpi.text?.toString()?.toIntOrNull()
+                    ?: cur.virtualDpi
+                applyResolutionConfig(w, h, d)
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     private fun refreshConnectedDisplays() {

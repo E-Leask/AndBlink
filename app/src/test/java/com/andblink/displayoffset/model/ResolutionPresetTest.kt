@@ -14,6 +14,7 @@ class ResolutionPresetTest {
         val expectedRatios = mapOf(
             "16:9" to 16.0 / 9.0,
             "16:10" to 16.0 / 10.0,
+            "3:2" to 3.0 / 2.0,
             "4:3" to 4.0 / 3.0,
             "5:4" to 5.0 / 4.0
         )
@@ -38,20 +39,34 @@ class ResolutionPresetTest {
     }
 
     @Test
-    fun defaultPresets_includeAllRequestedAspectRatios() {
-        val ratios = ResolutionPreset.DEFAULT_PRESETS.map { it.aspectRatio }.toSet()
-        assertTrue(ratios.contains("16:9"))
-        assertTrue(ratios.contains("16:10"))
-        assertTrue(ratios.contains("4:3"))
-        assertTrue(ratios.contains("5:4"))
+    fun fullHeightRatioPresets_coverAllFiveQuickRatiosAt1080p() {
+        val ratios = ResolutionPreset.FULL_HEIGHT_RATIO_PRESETS.map { it.aspectRatio }
+        assertEquals(listOf("16:9", "16:10", "3:2", "4:3", "5:4"), ratios)
+        assertTrue(ResolutionPreset.FULL_HEIGHT_RATIO_PRESETS.all { it.height == 1080 })
+    }
+
+    @Test
+    fun formatAspectRatio_recognizesKnownAndCustomRatios() {
+        assertEquals("16:9", ResolutionPreset.formatAspectRatio(1920, 1080))
+        assertEquals("16:10", ResolutionPreset.formatAspectRatio(1728, 1080))
+        assertEquals("3:2", ResolutionPreset.formatAspectRatio(1620, 1080))
+        assertEquals("4:3", ResolutionPreset.formatAspectRatio(1440, 1080))
+        assertEquals("5:4", ResolutionPreset.formatAspectRatio(1350, 1080))
+        assertEquals("1.48:1", ResolutionPreset.formatAspectRatio(1600, 1080))
+    }
+
+    @Test
+    fun normalizeEvenDimension_clampsAndEnsuresEvenValues() {
+        assertEquals(1620, ResolutionPreset.normalizeEvenDimension(1621, 640, 3840))
+        assertEquals(640, ResolutionPreset.normalizeEvenDimension(300, 640, 3840))
+        assertEquals(2160, ResolutionPreset.normalizeEvenDimension(5000, 480, 2160))
     }
 
     @Test
     fun findMatchingIndex_matchesExactSizeAndDpi_thenFallsBackToSizeOrDefault() {
-        val idx16x10 = ResolutionPreset.findMatchingIndex(1728, 1080, 160)
-        assertEquals(1728, ResolutionPreset.DEFAULT_PRESETS[idx16x10].width)
-        assertEquals(1080, ResolutionPreset.DEFAULT_PRESETS[idx16x10].height)
-        assertEquals(160, ResolutionPreset.DEFAULT_PRESETS[idx16x10].dpi)
+        val idx3x2 = ResolutionPreset.findMatchingIndex(1620, 1080, 200)
+        assertEquals(1620, ResolutionPreset.DEFAULT_PRESETS[idx3x2].width)
+        assertEquals(1080, ResolutionPreset.DEFAULT_PRESETS[idx3x2].height)
 
         val idx5x4FallbackDpi = ResolutionPreset.findMatchingIndex(1280, 1024, 240)
         assertEquals(1280, ResolutionPreset.DEFAULT_PRESETS[idx5x4FallbackDpi].width)

@@ -129,7 +129,7 @@
                     android:textColor="@color/accent_cyan"
                     android:textSize="13sp" />
 
-                <!-- Resolution / DPI selector row -->
+                <!-- Resolution summary & Desktop UI row -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -137,11 +137,16 @@
                     android:gravity="center_vertical"
                     android:orientation="horizontal">
 
-                    <Spinner
-                        android:id="@+id/spinnerResolution"
+                    <TextView
+                        android:id="@+id/txtResolutionSummary"
                         android:layout_width="0dp"
-                        android:layout_height="44dp"
-                        android:layout_weight="1" />
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:fontFamily="monospace"
+                        android:text="1920 × 1080 • 16:9 • 200 dpi"
+                        android:textColor="@color/text_primary"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
 
                     <com.google.android.material.materialswitch.MaterialSwitch
                         android:id="@+id/switchDecorations"
@@ -152,6 +157,61 @@
                         android:text="Desktop UI"
                         android:textColor="@color/text_primary" />
                 </LinearLayout>
+
+                <!-- Quick full-height ratio chips + More/Custom button -->
+                <com.google.android.material.chip.ChipGroup
+                    android:id="@+id/chipGroupRatios"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    app:chipSpacingHorizontal="6dp"
+                    app:chipSpacingVertical="4dp"
+                    app:selectionRequired="false"
+                    app:singleSelection="true">
+
+                    <com.google.android.material.chip.Chip
+                        android:id="@+id/chipRatio16x9"
+                        style="@style/Widget.Material3.Chip.Filter"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="16:9" />
+
+                    <com.google.android.material.chip.Chip
+                        android:id="@+id/chipRatio16x10"
+                        style="@style/Widget.Material3.Chip.Filter"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="16:10" />
+
+                    <com.google.android.material.chip.Chip
+                        android:id="@+id/chipRatio3x2"
+                        style="@style/Widget.Material3.Chip.Filter"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="3:2" />
+
+                    <com.google.android.material.chip.Chip
+                        android:id="@+id/chipRatio4x3"
+                        style="@style/Widget.Material3.Chip.Filter"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="4:3" />
+
+                    <com.google.android.material.chip.Chip
+                        android:id="@+id/chipRatio5x4"
+                        style="@style/Widget.Material3.Chip.Filter"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="5:4" />
+
+                    <com.google.android.material.chip.Chip
+                        android:id="@+id/chipRatioMore"
+                        style="@style/Widget.Material3.Chip.Assist"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:checkable="false"
+                        android:text="More…" />
+                </com.google.android.material.chip.ChipGroup>
 
                 <LinearLayout
                     android:layout_width="match_parent"

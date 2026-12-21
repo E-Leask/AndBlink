@@ -92,11 +92,9 @@ The app has two surfaces: the **Phone Companion Dashboard** (`MainActivity`, org
 - When no external display is connected, displays inline guidance (*"Plug in USB-C Display Glasses and select Desktop or Mirror on Android's prompt, or use Local Preview"*) and disables **Start on Glasses**.
 
 #### Configuration Controls
-- **Resolution & DPI Selector:** Chooses virtual desktop size and density (1:1 native pixel fits inside `1920 × 1080`, supporting live resize when a session is active):
-  - **16:9:** `1920 × 1080 (200 dpi)` (default), `1920 × 1080 (160 dpi — Desktop Dense)`, `1600 × 900 (180 dpi)`, `1280 × 720 (160 dpi)`
-  - **16:10:** `1728 × 1080 (200 dpi — Full Height)`, `1728 × 1080 (160 dpi — Desktop Dense)`, `1680 × 1050 (190 dpi)`, `1440 × 900 (180 dpi)`, `1280 × 800 (160 dpi)`
-  - **4:3:** `1440 × 1080 (200 dpi — Full Height)`, `1440 × 1080 (160 dpi — Desktop Dense)`, `1280 × 960 (180 dpi)`, `1024 × 768 (160 dpi)`
-  - **5:4:** `1350 × 1080 (200 dpi — Full Height)`, `1350 × 1080 (160 dpi — Desktop Dense)`, `1280 × 1024 (190 dpi)`, `960 × 768 (160 dpi)`
+- **Quick Aspect-Ratio Chips + More / Custom Dialog:** Replaces the flat spinner with a compact summary readout (`W × H • Ratio • DPI`) and 1-tap full-1080p-height chips that preserve your active DPI and live-resize an active session:
+  - **1-tap full-height chips:** `16:9` (`1920 × 1080`), `16:10` (`1728 × 1080`), `3:2` (`1620 × 1080`), `4:3` (`1440 × 1080`), `5:4` (`1350 × 1080`)
+  - **`More…` Dialog:** Custom Width (`640–3840`) & Height (`480–2160`) inputs with live aspect-ratio readout, DPI quick chips (`160` / `200` / `240`) + custom DPI (`120–480`), and 1-tap smaller presets (`1600×900`, `1280×720`, `1680×1050`, `1440×900`, `1280×800`, `1440×960`, `1200×800`, `1280×960`, `1024×768`, `1280×1024`, `960×768`).
 - **Desktop UI Switch (`showSystemDecorations`):**
   - **`ON` (default):** Requests Android's Desktop Mode wallpaper, launcher, and taskbar automatically inside `VirtualDisplay V`.
   - **`OFF`:** Omits system decorations so `VirtualDisplay V` starts as a clean blank `#000000` canvas (visible inside the guide border) until an app is launched onto it via **Card 4 → Pick App…**.
@@ -213,7 +211,7 @@ The items below are **not yet finalized**—let's align on the desired behavior 
 
 1. **Quick "Blink / Hide" Toggle:** Should there be a dedicated 1-button / hotkey action that instantly slides or snaps the desktop 100% off-screen (pure black/transparent glasses) and toggles right back to your previous `(offsetX, offsetY)`?
 2. **Auto-Start on Glasses Connect:** *(Unplug teardown is now implemented in `GlassesSessionService`.)* When glasses are plugged in while AndBlink is open, should there be an optional **Auto-Start on Glasses Connect** toggle?
-3. **Resolution Auto-Matching & Custom Dimensions:** *(Live resize and 16:9 / 16:10 / 4:3 / 5:4 presets are now implemented.)* Should we also add a **"Match Glasses Native"** option (auto-reads `glasses.mode.physicalWidth × physicalHeight`) or a custom `W × H` dialog?
+3. **Resolution Auto-Matching:** *(Quick 16:9 / 16:10 / 3:2 / 4:3 / 5:4 chips, live resize, and custom `W × H` / DPI dialog are now implemented.)* Should we also add a **"Match Glasses Native"** option (auto-reads `glasses.mode.physicalWidth × physicalHeight`)?
 4. **Local Preview Exit Controls:** Should Local Preview (`GlassesOutputActivity`) include a subtle corner **Close (`✕`)** button (and/or let the system Back button close Local Preview instead of forwarding `KEYCODE_BACK` to the virtual display)?
 5. **Mouse Cursor Behavior on Glasses:**
    - Currently, Android renders the system mouse cursor on the glasses display (`G`) and clicks remap accurately into `V`. Is that sufficient, or do you want an option to render a virtual cursor / hide the cursor when hovering in the black margin?

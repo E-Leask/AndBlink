@@ -13,7 +13,7 @@ This diagram shows the live data flow in both directions: the **zero-copy GPU di
 ```mermaid
 flowchart LR
     subgraph VIRT["1. Virtual Desktop Source (Display V)"]
-        VD_APPS["Android Desktop Mode & Apps\n(VirtualDisplay V, Tier 1 Trusted\n16:9 / 16:10 / 4:3 / 5:4 Live Resize)"]
+        VD_APPS["Android Desktop Mode & Apps\n(VirtualDisplay V, Tier 1 Trusted\n16:9 / 16:10 / 3:2 / 4:3 / 5:4 Live Resize)"]
         SF["SurfaceFlinger &\nGPU BufferQueue"]
         VD_APPS --> SF
     end
@@ -102,7 +102,7 @@ flowchart TB
 
         subgraph STATE_PKG["state & model packages"]
             STORE["OffsetStore\n(StateFlow of OffsetState)"]
-            RES["ResolutionPreset\n(16:9, 16:10, 4:3, 5:4)"]
+            RES["ResolutionPreset\n(16:9, 16:10, 3:2, 4:3, 5:4 + Custom)"]
         end
 
         subgraph SHIZUKU_CLIENT["shizuku package (Client)"]
@@ -239,7 +239,9 @@ classDiagram
             -ShizukuSessionManager shizukuManager
             -DisplayManager displayManager
             -OffsetInputController inputController
-            -List~ResolutionPreset~ resolutionPresets
+            -List~Pair~ quickRatioChips
+            -applyResolutionConfig(Int, Int, Int)
+            -showCustomResolutionDialog()
             -Display detectedGlassesDisplay
             +dispatchKeyEvent(KeyEvent) Boolean
             +dispatchGenericMotionEvent(MotionEvent) Boolean
@@ -940,8 +942,8 @@ sequenceDiagram
     Store-->>FGS: Update ongoing notification with displayId & resolution
 
     %% Live Resolution / Aspect Ratio Switch
-    opt User switches resolution preset (16:9 / 16:10 / 4:3 / 5:4) mid-session
-        User->>Main: Select ResolutionPreset in spinner
+    opt User switches ratio chip (16:9 / 16:10 / 3:2 / 4:3 / 5:4) or More/Custom dialog mid-session
+        User->>Main: Tap quick ratio chip or apply Custom W×H / DPI
         Main->>Store: setVirtualDisplayConfig(w, h, dpi, showDecor)
         Main->>Shizuku: resizeVirtualDisplay(w, h, dpi)
         Shizuku->>Svc: Binder IPC: VirtualDisplay.resize(w, h, dpi)
