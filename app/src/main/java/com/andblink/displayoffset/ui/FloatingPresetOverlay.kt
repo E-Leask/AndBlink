@@ -257,7 +257,7 @@ class FloatingPresetOverlay(
             setTextColor(textColor)
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(0x552A3142)
+                setColor(COLOR_UTILITY_BG)
             }
             isClickable = true
             isFocusable = false
@@ -289,10 +289,10 @@ class FloatingPresetOverlay(
             shape = GradientDrawable.RECTANGLE
             cornerRadius = dp(12).toFloat()
             if (active) {
-                setColor(0x4038BDF8)
+                setColor(COLOR_BTN_ACTIVE_BG)
                 setStroke(dp(2), COLOR_ACCENT_CYAN)
             } else {
-                setColor(0xFF232938)
+                setColor(COLOR_BTN_BG)
                 setStroke(dp(1), COLOR_CARD_STROKE)
             }
         }
@@ -383,6 +383,9 @@ class FloatingPresetOverlay(
         private const val TAG = "FloatingPresetOverlay"
         private const val COLOR_CARD_BG = 0xE6181C26.toInt()
         private const val COLOR_CARD_STROKE = 0xFF334155.toInt()
+        private const val COLOR_BTN_BG = 0xFF232938.toInt()
+        private const val COLOR_BTN_ACTIVE_BG = 0x4038BDF8
+        private const val COLOR_UTILITY_BG = 0x552A3142
         private const val COLOR_ACCENT_CYAN = 0xFF38BDF8.toInt()
         private const val COLOR_ACCENT_RED = 0xFFF87171.toInt()
         private const val COLOR_TEXT_PRIMARY = 0xFFF1F5F9.toInt()
