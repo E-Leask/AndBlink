@@ -18,7 +18,7 @@ OffsetGLRenderer (OpenGL ES 2.0 GL_TEXTURE_EXTERNAL_OES)
     │  shifts quad by (offsetX, offsetY) px + optional scale over #000000 black
     ▼
 GlassesSessionService (Foreground Service + ongoing notification / Stop action)
-  └─ GlassesOverlayHost (WindowContext TYPE_APPLICATION_OVERLAY on Display Glasses G)
+  └─ GlassesOverlayHost (WindowContext TYPE_PRESENTATION on Display Glasses G, overlay fallback)
   └─ (or GlassesOutputActivity for Local Preview on Phone Display 0)
     │  captures keyboard hotkeys & Bluetooth controller inputs
     │  remaps mouse/hover/scroll/touch (G → V) via InputCoordinateMapper

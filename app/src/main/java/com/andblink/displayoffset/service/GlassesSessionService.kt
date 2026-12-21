@@ -98,7 +98,7 @@ class GlassesSessionService : Service() {
             return
         }
 
-        if (!Settings.canDrawOverlays(this)) {
+        if (!GlassesOverlayHost.supportsPublicPresentation(glassesDisplay) && !Settings.canDrawOverlays(this)) {
             Toast.makeText(
                 this,
                 "Display over other apps permission is required to host the glasses session",

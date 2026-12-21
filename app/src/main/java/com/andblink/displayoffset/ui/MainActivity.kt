@@ -376,7 +376,9 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
-            if (!Settings.canDrawOverlays(this@MainActivity)) {
+            if (!GlassesOverlayHost.supportsPublicPresentation(glasses) &&
+                !Settings.canDrawOverlays(this@MainActivity)
+            ) {
                 Toast.makeText(
                     this@MainActivity,
                     "Enable 'Display over other apps' so the glasses desktop stays active in the background",

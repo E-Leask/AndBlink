@@ -3,6 +3,7 @@ package com.andblink.displayoffset.ui
 import android.content.Context
 import android.graphics.Color
 import android.graphics.PixelFormat
+import android.provider.Settings
 import android.util.Log
 import android.view.Display
 import android.view.Gravity
@@ -29,18 +30,20 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * Edge-to-edge OpenGL ES overlay host attached directly to the physical Display Glasses (Display G)
- * via an external-display [WindowManager] (`TYPE_APPLICATION_OVERLAY` + `WindowContext`).
+ * Edge-to-edge OpenGL ES window host attached directly to the physical Display Glasses (Display G)
+ * via an external-display [WindowManager] (`DisplayContext -> WindowContext -> addView`).
  *
- * Owned by [com.andblink.displayoffset.service.GlassesSessionService] rather than an Activity or
- * `android.app.Presentation` so it:
- * - obeys Android 12–17's `DisplayContext -> WindowContext -> WindowManager` hierarchy,
- * - renders 100% borderless fullscreen over `#000000` black without Desktop Windowing chrome,
- * - stays alive when switching apps or closing `MainActivity` on the phone, and
- * - works regardless of which display `MainActivity` was launched on.
+ * Uses [WindowManager.LayoutParams.TYPE_PRESENTATION] when the target display supports public
+ * presentations so Android's `DisplayPolicy` allows [WindowInsetsController.hide] to hide the
+ * underlying Desktop Mode Taskbar & StatusBar on Display G (preventing the physical display's
+ * taskbar from rendering on top of the virtual desktop's taskbar). Falls back to
+ * [WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY] if needed.
+ *
+ * Owned by [com.andblink.displayoffset.service.GlassesSessionService] rather than an Activity so
+ * it stays alive when switching apps or closing `MainActivity` on the phone.
  */
 class GlassesOverlayHost(
-    serviceContext: Context,
+    private val serviceContext: Context,
     private val glassesDisplay: Display,
     private val offsetStore: OffsetStore,
     private val shizukuManager: ShizukuSessionManager,
@@ -48,12 +51,8 @@ class GlassesOverlayHost(
 ) {
 
     private val displayContext: Context = serviceContext.createDisplayContext(glassesDisplay)
-    private val windowContext: Context = displayContext.createWindowContext(
-        WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-        null
-    )
-    private val windowManager: WindowManager =
-        windowContext.getSystemService(WindowManager::class.java)
+    private var windowContext: Context? = null
+    private var windowManager: WindowManager? = null
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
@@ -70,12 +69,45 @@ class GlassesOverlayHost(
         check(!tornDown) { "GlassesOverlayHost has already been torn down" }
         if (attached) return
 
-        rootView = OverlayRootView(windowContext).apply {
+        val candidateTypes = buildList {
+            if (supportsPublicPresentation(glassesDisplay)) {
+                add(WindowManager.LayoutParams.TYPE_PRESENTATION)
+            }
+            if (Settings.canDrawOverlays(serviceContext)) {
+                add(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)
+            }
+        }
+        check(candidateTypes.isNotEmpty()) {
+            "Display #${glassesDisplay.displayId} does not support presentations and overlay permission is not granted"
+        }
+
+        var lastError: Throwable? = null
+        for (windowType in candidateTypes) {
+            try {
+                attachWithWindowType(windowType)
+                Log.i(TAG, "Attached glasses host on display #${glassesDisplay.displayId} with windowType=$windowType")
+                return
+            } catch (t: Throwable) {
+                Log.w(TAG, "Failed to attach with windowType=$windowType on display #${glassesDisplay.displayId}: ${t.message}")
+                lastError = t
+                cleanupPartialAttach()
+            }
+        }
+        throw lastError ?: IllegalStateException("Unable to attach window on display #${glassesDisplay.displayId}")
+    }
+
+    private fun attachWithWindowType(windowType: Int) {
+        val wCtx = displayContext.createWindowContext(windowType, null)
+        val wm = wCtx.getSystemService(WindowManager::class.java)
+        windowContext = wCtx
+        windowManager = wm
+
+        rootView = OverlayRootView(wCtx).apply {
             setBackgroundColor(Color.BLACK)
         }
 
         glSurfaceView = GlassesGLSurfaceView(
-            context = windowContext,
+            context = wCtx,
             offsetStore = offsetStore,
             shizukuManager = shizukuManager,
             fitToViewport = false,
@@ -90,7 +122,7 @@ class GlassesOverlayHost(
             )
         )
 
-        hudBadge = TextView(windowContext).apply {
+        hudBadge = TextView(wCtx).apply {
             setTextColor(Color.WHITE)
             setBackgroundColor(0xB80F172A.toInt())
             textSize = 14f
@@ -109,11 +141,10 @@ class GlassesOverlayHost(
         val layoutParams = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            windowType,
             WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
                 WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
             PixelFormat.OPAQUE
         ).apply {
@@ -124,7 +155,7 @@ class GlassesOverlayHost(
             fitInsetsTypes = 0
         }
 
-        windowManager.addView(rootView, layoutParams)
+        wm.addView(rootView, layoutParams)
         attached = true
 
         scope.launch {
@@ -134,6 +165,19 @@ class GlassesOverlayHost(
                 }
             }
         }
+    }
+
+    private fun cleanupPartialAttach() {
+        if (::glSurfaceView.isInitialized) {
+            runCatching { glSurfaceView.onPause() }
+            runCatching { glSurfaceView.releaseRenderer() }
+        }
+        if (attached && ::rootView.isInitialized) {
+            attached = false
+            runCatching { windowManager?.removeViewImmediate(rootView) }
+        }
+        windowManager = null
+        windowContext = null
     }
 
     private fun enterImmersiveFullscreen(view: View) {
@@ -200,14 +244,7 @@ class GlassesOverlayHost(
         hudFadeJob?.cancel()
         scope.cancel()
 
-        if (::glSurfaceView.isInitialized) {
-            runCatching { glSurfaceView.onPause() }
-            runCatching { glSurfaceView.releaseRenderer() }
-        }
-        if (attached && ::rootView.isInitialized) {
-            attached = false
-            runCatching { windowManager.removeViewImmediate(rootView) }
-        }
+        cleanupPartialAttach()
         if (virtualDisplayCreated) {
             shizukuManager.destroyVirtualDisplay()
             offsetStore.setActiveSession(-1, -1)
@@ -220,6 +257,7 @@ class GlassesOverlayHost(
         override fun onAttachedToWindow() {
             super.onAttachedToWindow()
             enterImmersiveFullscreen(this)
+            post { if (isAttachedToWindow) enterImmersiveFullscreen(this) }
             if (::glSurfaceView.isInitialized) {
                 glSurfaceView.onResume()
                 glSurfaceView.requestFocus()
@@ -267,5 +305,11 @@ class GlassesOverlayHost(
 
     companion object {
         private const val TAG = "GlassesOverlayHost"
+
+        fun supportsPublicPresentation(display: Display): Boolean {
+            val flags = display.flags
+            return (flags and Display.FLAG_PRESENTATION) != 0 &&
+                (flags and Display.FLAG_PRIVATE) == 0
+        }
     }
 }

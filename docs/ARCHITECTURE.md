@@ -29,7 +29,7 @@ flowchart LR
 
     subgraph OUT["3. Output Surface & Physical Glasses"]
         FGS["GlassesSessionService\n(Foreground Service + Ongoing Notification)"]
-        OVERLAY["GlassesOverlayHost (Display G)\nWindowContext TYPE_APPLICATION_OVERLAY\nBorderless Edge-to-Edge WindowManager View"]
+        OVERLAY["GlassesOverlayHost (Display G)\nWindowContext TYPE_PRESENTATION (Overlay Fallback)\nBorderless Edge-to-Edge WindowManager View"]
         PREV["GlassesOutputActivity (Display 0)\nLocal Preview Mode (fitToViewport=true)"]
         DP["USB-C DP Alt Mode"]
         GLASSES["Micro-OLED Display Glasses\n#000000 Margin = Transparent / Off"]
@@ -927,7 +927,7 @@ sequenceDiagram
     Main->>FGS: startForegroundService(ACTION_START, displayId = G)
     FGS->>Android: startForeground(SPECIAL_USE) + ongoing notification (with Stop action)
     FGS->>Host: new GlassesOverlayHost(service, display = G).show()
-    Host->>Android: createDisplayContext(G) -> createWindowContext(TYPE_APPLICATION_OVERLAY) -> WindowManager.addView()
+    Host->>Android: createDisplayContext(G) -> createWindowContext(TYPE_PRESENTATION) -> WindowManager.addView()
     Host->>GLView: Create GLSurfaceView (fitToViewport = false) & OffsetGLRenderer
     Renderer->>Renderer: onSurfaceCreated() creates SurfaceTexture + Surface
     Renderer-->>Host: onSurfaceReady(surface)
