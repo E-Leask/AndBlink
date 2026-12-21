@@ -118,14 +118,19 @@ The app has two surfaces: the **Phone Companion Dashboard** (`MainActivity`, org
 - **Toggle Offset-Lock:** Switches between Pass-through mode and Offset-Lock mode.
 - **Toggle Guides:** Toggles the colored alignment rectangle drawn around the virtual desktop boundary on the glasses.
 
-#### Preset Slots (`P1`–`P4`)
+#### Preset Slots (`P1`–`P4`) & Floating Preset Pad
 - **Default Presets:** `P1` Top-Left `(-240, -160)`, `P2` Top-Right `(+240, -160)`, `P3` Bottom-Left `(-240, +160)`, `P4` Bottom-Right `(+240, +160)`.
 - **Tap `P1`–`P4`:** Immediately loads that slot's `(offsetX, offsetY, scale)`.
 - **Long-Press `P1`–`P4`:** Overwrites that slot with the current `(offsetX, offsetY, scale)` and persists to `SharedPreferences`.
+- **Show / Hide Floating Preset Pad (`FloatingPresetOverlay`):** Launches a compact, draggable, non-focusable (`FLAG_NOT_FOCUSABLE | FLAG_NOT_TOUCH_MODAL`) `TYPE_APPLICATION_OVERLAY` window strictly on the phone screen (`Display #0`) hosted by `GlassesSessionService`. Auto-grants `SYSTEM_ALERT_WINDOW` via Shizuku `appops` (falling back to Android's *Display over other apps* Settings screen if Shizuku is disconnected). Arranged as a 3×3 compass pad around center **`0,0`**:
+  - **NW `↖ P1`**, **NE `↗ P2`**, **SW `↙ P3`**, **SE `↘ P4`** (tap to recall, long-press to save; active slot highlights live in cyan)
+  - **Center `0,0`** (tap to reset offset & scale; drag to reposition)
+  - **North `—`** (collapse into a 48 dp draggable pill showing the active slot/state) and **South `✕`** (dismiss pad)
+  - Remembers its `(x, y)` position across sessions in `SharedPreferences`.
 
 #### Persistence Rules
-- **Persisted across app restarts:** `offsetX`, `offsetY`, `scale`, `stepPx`, `coarseStepPx`, `stickSpeedPxPerSec`, `showGuides`, `virtualWidth`, `virtualHeight`, `virtualDpi`, `showSystemDecorations`, and all 4 presets.
-- **Session-only (reset on restart):** `offsetLockMode` (defaults to `false`), `activeVirtualDisplayId`, `targetGlassesDisplayId`.
+- **Persisted across app restarts:** `offsetX`, `offsetY`, `scale`, `stepPx`, `coarseStepPx`, `stickSpeedPxPerSec`, `showGuides`, `virtualWidth`, `virtualHeight`, `virtualDpi`, `showSystemDecorations`, floating preset pad `(x, y)` position, and all 4 presets.
+- **Session-only (reset on restart):** `offsetLockMode` (defaults to `false`), `activeVirtualDisplayId`, `targetGlassesDisplayId`, `floatingWidgetVisible`.
 
 ---
 

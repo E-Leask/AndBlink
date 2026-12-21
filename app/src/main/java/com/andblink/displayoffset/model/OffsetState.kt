@@ -38,6 +38,8 @@ data class OffsetState(
     val activeVirtualDisplayId: Int = -1,
     /** Target physical glasses display ID (-1 for local preview mode on phone). */
     val targetGlassesDisplayId: Int = -1,
+    /** Whether the floating 5-button preset overlay is currently shown on the phone screen. */
+    val floatingWidgetVisible: Boolean = false,
     /** Saved quick-recall presets (slots 1..4). */
     val presets: List<OffsetPreset> = defaultPresets()
 ) {

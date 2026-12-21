@@ -4,8 +4,10 @@ import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.hardware.display.DisplayManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.view.Choreographer
 import android.view.Display
 import android.view.KeyEvent
@@ -236,6 +238,10 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        binding.btnToggleFloatingWidget.setOnClickListener {
+            toggleFloatingPresetWidget()
+        }
+
         // Launch apps onto the Virtual Desktop
         binding.btnLaunchDesktopHome.setOnClickListener {
             val vdId = offsetStore.current.activeVirtualDisplayId
@@ -302,6 +308,11 @@ class MainActivity : AppCompatActivity() {
                             "X: ${s.offsetX.toInt()} px   Y: ${s.offsetY.toInt()} px   Scale: ${(s.scale * 100).toInt()}%"
                         binding.txtModeFlags.text =
                             "Offset-Lock: ${if (s.offsetLockMode) "ON (panning)" else "OFF (pass-through)"}  |  Guides: ${if (s.showGuides) "ON" else "OFF"}"
+                        binding.btnToggleFloatingWidget.text = if (s.floatingWidgetVisible) {
+                            "Hide Floating Preset Pad"
+                        } else {
+                            "Show Floating Preset Pad"
+                        }
                         binding.txtSessionStatus.text = if (s.activeVirtualDisplayId >= 0) {
                             val target = if (s.targetGlassesDisplayId >= 0) {
                                 "Glasses Display #${s.targetGlassesDisplayId}"
@@ -512,6 +523,50 @@ class MainActivity : AppCompatActivity() {
         }
 
         GlassesSessionService.start(this, glasses.displayId)
+    }
+
+    private fun toggleFloatingPresetWidget() {
+        if (offsetStore.current.floatingWidgetVisible) {
+            GlassesSessionService.hideFloatingWidget(this)
+            return
+        }
+
+        lifecycleScope.launch {
+            if (!Settings.canDrawOverlays(this@MainActivity)) {
+                withContext(Dispatchers.IO) {
+                    shizukuManager.grantOverlayPermission(packageName)
+                }
+            }
+
+            if (!Settings.canDrawOverlays(this@MainActivity)) {
+                Toast.makeText(
+                    this@MainActivity,
+                    "Enable 'Display over other apps' so the floating preset pad can appear over other apps",
+                    Toast.LENGTH_LONG
+                ).show()
+                val settingsIntent = Intent(
+                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:$packageName")
+                )
+                runCatching { startActivity(settingsIntent) }
+                return@launch
+            }
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ContextCompat.checkSelfPermission(
+                    this@MainActivity,
+                    Manifest.permission.POST_NOTIFICATIONS
+                ) != PackageManager.PERMISSION_GRANTED
+            ) {
+                ActivityCompat.requestPermissions(
+                    this@MainActivity,
+                    arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                    REQUEST_POST_NOTIFICATIONS
+                )
+            }
+
+            GlassesSessionService.showFloatingWidget(this@MainActivity)
+        }
     }
 
     private fun startLocalPreview() {

@@ -28,8 +28,9 @@ Shizuku DisplayOffsetUserService (UID 2000 shell / UID 0 root)
 ```
 
 ### Key Components
-- **`service/GlassesSessionService.kt` & `ui/GlassesOutputActivity.kt`** — `specialUse` Foreground Service with an ongoing status notification & **Stop** action that launches `GlassesOutputActivity` onto `Display G` via Shizuku (`am start --display <G> --windowingMode 1`, true fullscreen outside the Desktop Mode freeform container so Android hides Display G's Taskbar and StatusBar). Lives in an independent `taskAffinity` on Display G while the Foreground Service prevents Android's Cached Apps Freezer / LMK from freezing or killing the session when switching apps on the phone.
-- **`shizuku/DisplayOffsetUserService.kt` & `HiddenApiBridge.kt`** — Runs as a Shizuku `UserService` with a UID-aware `ShellContextWrapper` (`com.android.shell` for ADB UID 2000). Uses a 4-tier progressive `VirtualDisplay` flag fallback for Android 15–17, supports live `resizeVirtualDisplay`, launches `GlassesOutputActivity` in forced fullscreen (`--windowingMode 1`), injects `KEYCODE_HOME` directly into `V`, and launches apps via `am start --display`.
+- **`service/GlassesSessionService.kt` & `ui/GlassesOutputActivity.kt`** — `specialUse` Foreground Service with an ongoing status notification & **Stop** action that launches `GlassesOutputActivity` onto `Display G` via Shizuku (`am start --display <G> --windowingMode 1`, true fullscreen outside the Desktop Mode freeform container so Android hides Display G's Taskbar and StatusBar), and optionally hosts `FloatingPresetOverlay` on the phone screen (`Display 0`). Lives in an independent `taskAffinity` on Display G while the Foreground Service prevents Android's Cached Apps Freezer / LMK from freezing or killing the session when switching apps on the phone.
+- **`ui/FloatingPresetOverlay.kt`** — Draggable, collapsible, non-focusable `TYPE_APPLICATION_OVERLAY` compass pad floating above other apps on the phone (`Display 0`): center **`0,0`** reset button surrounded by **`↖ P1`** (NW), **`↗ P2`** (NE), **`↙ P3`** (SW), and **`↘ P4`** (SE) preset buttons (tap to recall, long-press to save), plus collapse (`—`) and close (`✕`) controls.
+- **`shizuku/DisplayOffsetUserService.kt` & `HiddenApiBridge.kt`** — Runs as a Shizuku `UserService` with a UID-aware `ShellContextWrapper` (`com.android.shell` for ADB UID 2000). Uses a 4-tier progressive `VirtualDisplay` flag fallback for Android 15–17, supports live `resizeVirtualDisplay`, launches `GlassesOutputActivity` in forced fullscreen (`--windowingMode 1`), auto-grants `SYSTEM_ALERT_WINDOW` via `appops`, injects `KEYCODE_HOME` directly into `V`, and launches apps via `am start --display`.
 - **`gl/OffsetGLRenderer.kt`** — Zero-copy external OES `SurfaceTexture` renderer using `RENDERMODE_WHEN_DIRTY` (1-frame turnaround, minimal idle GPU usage), dynamic `SurfaceTexture` buffer resizing for live aspect-ratio switching, and a toggleable cyan/amber alignment border.
 - **`model/ResolutionPreset.kt`** — Curated 16:9, 16:10, 3:2, 4:3, and 5:4 virtual display presets (quick 1-tap full-1080p-height ratio chips + "More…" dialog for smaller presets, custom W×H, and DPI).
 - **`input/InputCoordinateMapper.kt`** — Single source of truth for the rendered desktop rectangle so visual pixels and injected mouse/touch clicks stay 1:1 aligned at any offset, aspect ratio, or zoom.
@@ -39,6 +40,12 @@ Shizuku DisplayOffsetUserService (UID 2000 shell / UID 0 root)
 ---
 
 ## Controls
+
+### Phone Floating Preset Pad (Over Other Apps)
+Enable **Show Floating Preset Pad** in Card 3 to float a compact, non-focusable 5-button compass pad above any other phone app:
+- **Center `0,0`:** Reset offset to `(0, 0)` and `100%` scale (also acts as a drag handle)
+- **Corners `↖ P1` / `↗ P2` / `↙ P3` / `↘ P4`:** Tap to recall Preset 1–4; long-press to save the current offset to that slot
+- **`—` (Top) / `✕` (Bottom):** Collapse to a 48 dp draggable pill (showing active preset/reset) or close the pad
 
 ### Physical Keyboard Hotkeys
 | Shortcut | Action |

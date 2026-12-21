@@ -73,5 +73,11 @@ interface IDisplayOffsetService {
      * (--windowingMode 1) so Android 17 Desktop Mode does not wrap it in a freeform window.
      */
     boolean launchGlassesOutputFullscreen(int glassesDisplayId, boolean fitToViewport) = 11;
+
+    /**
+     * Grants SYSTEM_ALERT_WINDOW (Display over other apps) via appops so the floating
+     * preset widget can appear over other phone apps without manual Settings navigation.
+     */
+    boolean grantOverlayPermission(String packageName) = 12;
 }
 

@@ -26,7 +26,7 @@ android {
         applicationId = "com.andblink.displayoffset"
         minSdk = 31
         targetSdk = 36
-        versionCode = 3
+        versionCode = 4
         versionName = "0.1.0-$gitShortSha"
 
         buildConfigField("String", "GIT_SHA", "\"$gitShortSha\"")

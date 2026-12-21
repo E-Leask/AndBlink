@@ -39,14 +39,17 @@ flowchart LR
         OUT_ACT --> DP --> GLASSES
     end
 
-    subgraph CTRL_PIPE["4. Offset Control Path (Dual-Focus: Phone or Glasses)"]
+    subgraph CTRL_PIPE["4. Offset Control Path (Dual-Focus + Phone Floating Pad)"]
         HID_CTRL["Keyboard Hotkeys (Ctrl+Alt+...)\n& Bluetooth Gamepad (L1+Stick/D-Pad)"]
+        FLOAT_PAD["FloatingPresetOverlay (Display 0)\n5-Button Compass: 0,0 + NW/NE/SW/SE P1-P4"]
         OIC["OffsetInputController\nDeadzone + Quadratic Curve"]
         CHOREO["Choreographer VSync Ticker\n(Continuous Analog Panning)"]
         STORE["OffsetStore\nStateFlow + SharedPreferences"]
         HID_CTRL --> OIC --> STORE
         OIC --> CHOREO --> STORE
+        FLOAT_PAD -->|"Recall / Save P1-P4\n& Reset (0,0)"| STORE
         STORE -->|"Live OffsetState"| RECT
+        STORE -->|"Active Highlight"| FLOAT_PAD
         STORE -->|"requestRender() + HUD"| OUT_ACT
     end
 
@@ -86,6 +89,7 @@ flowchart TB
 
         subgraph UI_PKG["ui package"]
             MAIN["MainActivity\n(Phone Companion Dashboard)"]
+            FLOAT["FloatingPresetOverlay\n(Display 0 Compass Overlay:\n0,0 + P1..P4 over other apps)"]
             OUT_ACT["GlassesOutputActivity\n(Fullscreen Glasses Host Display G\n& Local Preview Display 0)"]
         end
 
@@ -130,6 +134,7 @@ flowchart TB
 
     %% Hardware inputs & outputs
     PHONE --> MAIN
+    PHONE --> FLOAT
     KB_MOUSE --> MAIN
     KB_MOUSE --> OUT_ACT
     GAMEPAD --> MAIN
@@ -147,8 +152,11 @@ flowchart TB
     MAIN -->|"startForegroundService / stopService"| FGS
     MAIN -.->|"Launches Local Preview"| OUT_ACT
     FGS -->|"Launches via Shizuku & monitors unplug"| OUT_ACT
+    FGS -->|"Hosts TYPE_APPLICATION_OVERLAY on Display 0"| FLOAT
     FGS --> STORE
     FGS --> MGR
+    FLOAT --> STORE
+    FLOAT -->|"addView (Display 0)"| WM
     OUT_ACT --> GLVIEW
     OUT_ACT --> STORE
     OUT_ACT --> MGR
@@ -214,13 +222,20 @@ classDiagram
             -DisplayManager displayManager
             -NotificationManager notificationManager
             -Int activeGlassesDisplayId
+            -FloatingPresetOverlay floatingOverlay
             +onStartCommand(Intent, Int, Int) Int
             +onDestroy()
             -launchFullscreenOnGlasses(Int, String)
+            -showFloatingOverlay()
+            -hideFloatingOverlay()
             -observeSessionForNotification()
-            -stopSessionAndSelf()
+            -stopSelfIfIdle()
+            -stopAllAndSelf()
             +start(Context, Int)$
             +ensureRunning(Context, Int)$
+            +showFloatingWidget(Context)$
+            +toggleFloatingWidget(Context)$
+            +hideFloatingWidget(Context)$
             +stop(Context)$
         }
     }
@@ -242,6 +257,18 @@ classDiagram
             -startOnGlasses()
             -startLocalPreview()
             -showAppPickerDialog()
+        }
+
+        class FloatingPresetOverlay {
+            -WindowManager windowManager
+            -OffsetStore offsetStore
+            -Boolean collapsed
+            +show()
+            +teardown()
+            -buildExpandedPad() GridLayout
+            -buildCollapsedPill() TextView
+            -updateActiveHighlights(OffsetState)
+            -attachDragAndTapListener(View, Function0)
         }
 
         class GlassesOutputActivity {
@@ -338,6 +365,9 @@ classDiagram
             +savePreset(Int) OffsetPreset
             +setVirtualDisplayConfig(Int, Int, Int, Boolean)
             +setActiveSession(Int, Int)
+            +setFloatingWidgetVisible(Boolean)
+            +getFloatingWidgetPosition(Int, Int) Pair
+            +setFloatingWidgetPosition(Int, Int)
         }
 
         class OffsetState {
@@ -401,6 +431,7 @@ classDiagram
             +launchPackageOnDisplay(String, Int) Boolean
             +launchHomeOnDisplay(Int) Boolean
             +launchGlassesOutputFullscreen(Int, Boolean) Boolean
+            +grantOverlayPermission(String) Boolean
         }
 
         class ShizukuStatus {
@@ -432,6 +463,7 @@ classDiagram
             +launchPackageOnDisplay(String, Int) Boolean
             +launchHomeOnDisplay(Int) Boolean
             +launchGlassesOutputFullscreen(Int, Boolean) Boolean
+            +grantOverlayPermission(String) Boolean
         }
 
         class DisplayOffsetUserService {
@@ -445,6 +477,7 @@ classDiagram
             +launchPackageOnDisplay(String, Int) Boolean
             +launchHomeOnDisplay(Int) Boolean
             +launchGlassesOutputFullscreen(Int, Boolean) Boolean
+            +grantOverlayPermission(String) Boolean
         }
 
         class HiddenApiBridge {
@@ -537,7 +570,11 @@ classDiagram
     GlassesSessionService --> OffsetStore
     GlassesSessionService --> ShizukuSessionManager
     GlassesSessionService --> AndroidDisplayManager : watches unplug
+    GlassesSessionService *-- FloatingPresetOverlay : hosts on Display 0
     GlassesSessionService ..> GlassesOutputActivity : launches fullscreen on Display G & stops on teardown
+
+    FloatingPresetOverlay --> OffsetStore : recalls/saves presets & persists pos
+    FloatingPresetOverlay --> AndroidAppFramework : WindowContext TYPE_APPLICATION_OVERLAY
 
     GlassesOutputActivity --> OffsetStore
     GlassesOutputActivity --> ShizukuSessionManager
@@ -776,6 +813,7 @@ classDiagram
         +launchPackageOnDisplay(packageName, targetDisplayId) Boolean
         +launchHomeOnDisplay(targetDisplayId) Boolean
         +launchGlassesOutputFullscreen(glassesDisplayId, fitToViewport) Boolean
+        +grantOverlayPermission(packageName) Boolean
     }
 
     class DisplayOffsetUserService {

@@ -196,6 +196,23 @@ class OffsetStore(context: Context) {
         }
     }
 
+    fun setFloatingWidgetVisible(visible: Boolean) {
+        _state.update { it.copy(floatingWidgetVisible = visible) }
+    }
+
+    fun getFloatingWidgetPosition(defaultX: Int, defaultY: Int): Pair<Int, Int> {
+        val x = prefs.getInt(KEY_FLOATING_WIDGET_X, defaultX)
+        val y = prefs.getInt(KEY_FLOATING_WIDGET_Y, defaultY)
+        return x to y
+    }
+
+    fun setFloatingWidgetPosition(x: Int, y: Int) {
+        prefs.edit()
+            .putInt(KEY_FLOATING_WIDGET_X, x)
+            .putInt(KEY_FLOATING_WIDGET_Y, y)
+            .apply()
+    }
+
     private fun persistOffset() {
         val cur = _state.value
         prefs.edit()
@@ -218,6 +235,8 @@ class OffsetStore(context: Context) {
         private const val KEY_VIRTUAL_HEIGHT = "virtual_height"
         private const val KEY_VIRTUAL_DPI = "virtual_dpi"
         private const val KEY_SHOW_DECORATIONS = "show_decorations"
+        private const val KEY_FLOATING_WIDGET_X = "floating_widget_x"
+        private const val KEY_FLOATING_WIDGET_Y = "floating_widget_y"
     }
 }
 
