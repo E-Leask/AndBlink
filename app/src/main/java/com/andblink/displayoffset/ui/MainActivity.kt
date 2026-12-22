@@ -17,6 +17,10 @@ import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.core.view.updatePadding
 import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
@@ -98,6 +102,8 @@ class MainActivity : AppCompatActivity() {
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
+        applySystemBarInsets()
+
         val app = application as AndBlinkApplication
         offsetStore = app.offsetStore
         shizukuManager = app.shizukuManager
@@ -106,6 +112,26 @@ class MainActivity : AppCompatActivity() {
         setupControls()
         observeState()
         refreshConnectedDisplays()
+    }
+
+    private fun applySystemBarInsets() {
+        val insetsController = WindowInsetsControllerCompat(window, window.decorView)
+        insetsController.isAppearanceLightStatusBars = false
+        insetsController.isAppearanceLightNavigationBars = false
+
+        ViewCompat.setOnApplyWindowInsetsListener(binding.root) { view, windowInsets ->
+            val safeInsets = windowInsets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+            )
+            view.updatePadding(
+                left = safeInsets.left,
+                top = safeInsets.top,
+                right = safeInsets.right,
+                bottom = safeInsets.bottom
+            )
+            windowInsets
+        }
+        ViewCompat.requestApplyInsets(binding.root)
     }
 
     override fun onStart() {

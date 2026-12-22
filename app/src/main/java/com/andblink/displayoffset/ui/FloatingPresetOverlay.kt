@@ -13,6 +13,7 @@ import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.WindowInsets
 import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.GridLayout
@@ -89,9 +90,7 @@ class FloatingPresetOverlay(
         val defaultX = dp(24)
         val defaultY = dp(220)
         val (rawSavedX, rawSavedY) = offsetStore.getFloatingWidgetPosition(defaultX, defaultY)
-        val metrics = windowContext.resources.displayMetrics
-        val savedX = rawSavedX.coerceIn(0, (metrics.widthPixels - dp(48)).coerceAtLeast(0))
-        val savedY = rawSavedY.coerceIn(0, (metrics.heightPixels - dp(48)).coerceAtLeast(0))
+        val (savedX, savedY) = clampToSafeBounds(rawSavedX, rawSavedY, dp(48), dp(48))
 
         layoutParams = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -350,11 +349,14 @@ class FloatingPresetOverlay(
                         isDragging = true
                     }
                     if (isDragging) {
-                        val metrics = windowContext.resources.displayMetrics
-                        val maxX = (metrics.widthPixels - rootContainer.width).coerceAtLeast(0)
-                        val maxY = (metrics.heightPixels - rootContainer.height).coerceAtLeast(0)
-                        layoutParams.x = (startX + dx.toInt()).coerceIn(0, maxX)
-                        layoutParams.y = (startY + dy.toInt()).coerceIn(0, maxY)
+                        val (clampedX, clampedY) = clampToSafeBounds(
+                            x = startX + dx.toInt(),
+                            y = startY + dy.toInt(),
+                            viewWidth = rootContainer.width,
+                            viewHeight = rootContainer.height
+                        )
+                        layoutParams.x = clampedX
+                        layoutParams.y = clampedY
                         runCatching { windowManager.updateViewLayout(rootContainer, layoutParams) }
                     }
                     true
@@ -375,6 +377,19 @@ class FloatingPresetOverlay(
                 else -> false
             }
         }
+    }
+
+    private fun clampToSafeBounds(x: Int, y: Int, viewWidth: Int, viewHeight: Int): Pair<Int, Int> {
+        val windowMetrics = windowManager.currentWindowMetrics
+        val bounds = windowMetrics.bounds
+        val insets = windowMetrics.windowInsets.getInsetsIgnoringVisibility(
+            WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()
+        )
+        val minX = insets.left
+        val minY = insets.top
+        val maxX = (bounds.width() - insets.right - viewWidth).coerceAtLeast(minX)
+        val maxY = (bounds.height() - insets.bottom - viewHeight).coerceAtLeast(minY)
+        return x.coerceIn(minX, maxX) to y.coerceIn(minY, maxY)
     }
 
     private fun dp(value: Int): Int = (value * density).toInt()
