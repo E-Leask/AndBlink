@@ -168,8 +168,8 @@ else
 fi
 
 if [[ "$LAUNCH" == true ]]; then
-    echo "Launching ${PACKAGE_NAME}..."
-    "${ADB_CMD[@]}" shell am start -n "${PACKAGE_NAME}/${MAIN_ACTIVITY}"
+    echo "Launching ${PACKAGE_NAME} on phone display (#0)..."
+    "${ADB_CMD[@]}" shell am start --display 0 -n "${PACKAGE_NAME}/${MAIN_ACTIVITY}"
 fi
 
 echo "Done!"
