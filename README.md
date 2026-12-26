@@ -50,9 +50,12 @@ Enable **Show Floating Preset Pad** in Card 3 to float a compact, non-focusable 
 ### Physical Keyboard Hotkeys
 | Shortcut | Action |
 |---|---|
+| `Ctrl + Alt + Space` or `Ctrl + Alt + B` | **Emulate Blink (Iteration 0):** snap offset to closest integer pixel via 3DoF IMU (VITURE Pro 2 USB or Phone IMU) |
+| `Space` *(when Offset-Lock is ON)* | 1-key Emulate Blink (3DoF snap) |
+| `Ctrl + Alt + Shift + 0` | Recenter 3DoF IMU anchor at current offset |
 | `Ctrl + Alt + Arrow Keys` | Nudge desktop ±24 px |
 | `Ctrl + Alt + Shift + Arrow Keys` | Coarse jump ±96 px |
-| `Ctrl + Alt + 0` or `Ctrl + Alt + Home` | Reset offset to `(0, 0)` and `100%` scale |
+| `Ctrl + Alt + 0` or `Ctrl + Alt + Home` | Reset offset to `(0, 0)`, `100%` scale, and recenter 3DoF IMU |
 | `Ctrl + Alt + 1..4` | Recall saved offset preset 1–4 |
 | `Ctrl + Alt + Shift + 1..4` | Save current offset to preset 1–4 |
 | `Ctrl + Alt + [` / `]` | Scale −5% / +5% |

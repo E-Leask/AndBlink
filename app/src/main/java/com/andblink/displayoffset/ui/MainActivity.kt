@@ -29,6 +29,9 @@ import com.andblink.displayoffset.AndBlinkApplication
 import com.andblink.displayoffset.R
 import com.andblink.displayoffset.databinding.ActivityMainBinding
 import com.andblink.displayoffset.databinding.DialogResolutionPickerBinding
+import com.andblink.displayoffset.imu.BlinkSync3DoFController
+import com.andblink.displayoffset.imu.ImuPoseManager
+import com.andblink.displayoffset.imu.ImuSourceMode
 import com.andblink.displayoffset.input.OffsetCommand
 import com.andblink.displayoffset.input.OffsetInputController
 import com.andblink.displayoffset.model.ResolutionPreset
@@ -40,6 +43,8 @@ import com.google.android.material.chip.Chip
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.Locale
+import kotlin.math.abs
 
 /**
  * Phone companion dashboard for AndBlink:
@@ -53,7 +58,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var binding: ActivityMainBinding
     private lateinit var offsetStore: OffsetStore
     private lateinit var shizukuManager: ShizukuSessionManager
+    private lateinit var imuPoseManager: ImuPoseManager
     private lateinit var displayManager: DisplayManager
+    private var updatingImuUi = false
 
     private val inputController = OffsetInputController()
     private var detectedGlassesDisplay: Display? = null
@@ -107,6 +114,7 @@ class MainActivity : AppCompatActivity() {
         val app = application as AndBlinkApplication
         offsetStore = app.offsetStore
         shizukuManager = app.shizukuManager
+        imuPoseManager = app.imuPoseManager
         displayManager = getSystemService(DisplayManager::class.java)
 
         setupControls()
@@ -228,7 +236,10 @@ class MainActivity : AppCompatActivity() {
         binding.btnNudgeRight.setOnClickListener { offsetStore.nudge(offsetStore.current.stepPx, 0f) }
         binding.btnNudgeUp.setOnClickListener { offsetStore.nudge(0f, -offsetStore.current.stepPx) }
         binding.btnNudgeDown.setOnClickListener { offsetStore.nudge(0f, offsetStore.current.stepPx) }
-        binding.btnResetOffset.setOnClickListener { offsetStore.resetOffset() }
+        binding.btnResetOffset.setOnClickListener {
+            offsetStore.resetOffset()
+            imuPoseManager.recenter(anchorCurrentOffset = false)
+        }
 
         binding.btnToggleLock.setOnClickListener { offsetStore.toggleOffsetLock() }
         binding.btnToggleGuides.setOnClickListener { offsetStore.toggleGuides() }
@@ -266,6 +277,44 @@ class MainActivity : AppCompatActivity() {
 
         binding.btnToggleFloatingWidget.setOnClickListener {
             toggleFloatingPresetWidget()
+        }
+
+        // Iteration 0: Software-only Emulated Blink + 3DoF IMU controls
+        binding.chipImuOff.setOnClickListener {
+            if (!updatingImuUi) imuPoseManager.setMode(ImuSourceMode.OFF)
+        }
+        binding.chipImuVitureUsb.setOnClickListener {
+            if (!updatingImuUi) imuPoseManager.setMode(ImuSourceMode.VITURE_USB)
+        }
+        binding.chipImuPhone.setOnClickListener {
+            if (!updatingImuUi) imuPoseManager.setMode(ImuSourceMode.PHONE_SENSOR)
+        }
+        binding.btnEmulateBlink.setOnClickListener {
+            val msg = imuPoseManager.triggerEmulatedBlink("UI")
+            Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+        }
+        binding.btnRecenterImu.setOnClickListener {
+            val msg = imuPoseManager.recenter(anchorCurrentOffset = false)
+            Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+        }
+        binding.chipGain36.setOnClickListener {
+            if (!updatingImuUi) imuPoseManager.setPxPerDeg(36f)
+        }
+        binding.chipGain48.setOnClickListener {
+            if (!updatingImuUi) imuPoseManager.setPxPerDeg(BlinkSync3DoFController.DEFAULT_VITURE_PRO2_PX_PER_DEG)
+        }
+        binding.chipGain64.setOnClickListener {
+            if (!updatingImuUi) imuPoseManager.setPxPerDeg(64f)
+        }
+        binding.switchInvertYaw.setOnCheckedChangeListener { _, isChecked ->
+            if (!updatingImuUi) {
+                imuPoseManager.setInvertAxes(isChecked, binding.switchInvertPitch.isChecked)
+            }
+        }
+        binding.switchInvertPitch.setOnCheckedChangeListener { _, isChecked ->
+            if (!updatingImuUi) {
+                imuPoseManager.setInvertAxes(binding.switchInvertYaw.isChecked, isChecked)
+            }
         }
 
         // Launch apps onto the Virtual Desktop
@@ -349,6 +398,49 @@ class MainActivity : AppCompatActivity() {
                         } else {
                             "Session: Inactive"
                         }
+                    }
+                }
+
+                launch {
+                    imuPoseManager.status.collect { imu ->
+                        updatingImuUi = true
+                        binding.txtImuStatus.text = imu.detail
+                        val imuColor = when {
+                            imu.mode == ImuSourceMode.OFF -> R.color.text_secondary
+                            imu.connected -> R.color.accent_green
+                            else -> R.color.accent_amber
+                        }
+                        binding.txtImuStatus.setTextColor(ContextCompat.getColor(this@MainActivity, imuColor))
+                        binding.txtImuTelemetry.text = String.format(
+                            Locale.US,
+                            "ΔYaw: %+.1f°   ΔPitch: %+.1f°   Samples: %d   Gain: %.0f px/°",
+                            imu.deltaYawDeg,
+                            imu.deltaPitchDeg,
+                            imu.sampleCount,
+                            imu.pxPerDeg
+                        )
+                        binding.txtLastBlinkSnap.text = imu.lastSnapSummary
+
+                        when (imu.mode) {
+                            ImuSourceMode.OFF -> binding.chipImuOff.isChecked = true
+                            ImuSourceMode.VITURE_USB -> binding.chipImuVitureUsb.isChecked = true
+                            ImuSourceMode.PHONE_SENSOR -> binding.chipImuPhone.isChecked = true
+                        }
+                        when {
+                            abs(imu.pxPerDeg - 36f) < 1f -> binding.chipGain36.isChecked = true
+                            abs(imu.pxPerDeg - BlinkSync3DoFController.DEFAULT_VITURE_PRO2_PX_PER_DEG) < 1f ->
+                                binding.chipGain48.isChecked = true
+                            abs(imu.pxPerDeg - 64f) < 1f -> binding.chipGain64.isChecked = true
+                            else -> binding.chipGroupImuGain.clearCheck()
+                        }
+                        if (binding.switchInvertYaw.isChecked != imu.invertYaw) {
+                            binding.switchInvertYaw.isChecked = imu.invertYaw
+                        }
+                        if (binding.switchInvertPitch.isChecked != imu.invertPitch) {
+                            binding.switchInvertPitch.isChecked = imu.invertPitch
+                        }
+                        binding.btnEmulateBlink.isEnabled = imu.mode != ImuSourceMode.OFF
+                        updatingImuUi = false
                     }
                 }
             }
@@ -682,7 +774,10 @@ class MainActivity : AppCompatActivity() {
     private fun applyOffsetCommand(command: OffsetCommand) {
         when (command) {
             is OffsetCommand.Nudge -> offsetStore.nudge(command.dx, command.dy)
-            OffsetCommand.Reset -> offsetStore.resetOffset()
+            OffsetCommand.Reset -> {
+                offsetStore.resetOffset()
+                imuPoseManager.recenter(anchorCurrentOffset = false)
+            }
             is OffsetCommand.AdjustScale -> offsetStore.adjustScale(command.delta)
             is OffsetCommand.RecallPreset -> offsetStore.recallPreset(command.slot)
             is OffsetCommand.SavePreset -> offsetStore.savePreset(command.slot)
@@ -696,6 +791,14 @@ class MainActivity : AppCompatActivity() {
                     lastFrameNanos = 0L
                     Choreographer.getInstance().postFrameCallback(stickFrameCallback)
                 }
+            }
+            OffsetCommand.EmulateBlink -> {
+                val msg = imuPoseManager.triggerEmulatedBlink("Key")
+                Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+            }
+            OffsetCommand.RecenterImu -> {
+                val msg = imuPoseManager.recenter(anchorCurrentOffset = true)
+                Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
             }
         }
     }

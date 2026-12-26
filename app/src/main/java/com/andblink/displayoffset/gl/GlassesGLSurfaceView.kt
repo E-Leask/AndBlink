@@ -6,6 +6,7 @@ import android.view.Choreographer
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.Surface
+import com.andblink.displayoffset.imu.ImuPoseManager
 import com.andblink.displayoffset.input.InputCoordinateMapper
 import com.andblink.displayoffset.input.OffsetCommand
 import com.andblink.displayoffset.input.OffsetInputController
@@ -18,6 +19,7 @@ import com.andblink.displayoffset.state.OffsetStore
  * Responsibilities:
  * - Hosts [OffsetGLRenderer] with RENDERMODE_WHEN_DIRTY for low latency & minimal GPU overhead.
  * - Intercepts keyboard hotkeys & Bluetooth controller inputs via [OffsetInputController].
+ * - Triggers Iteration 0 emulated blinks against [ImuPoseManager] for integer-pixel 3DoF snapping.
  * - Drives smooth vsync-locked continuous panning when a Bluetooth analog stick is deflected.
  * - Remaps all remaining mouse/hover/scroll/touch/keyboard events back into the Shizuku VirtualDisplay.
  */
@@ -25,6 +27,7 @@ class GlassesGLSurfaceView(
     context: Context,
     private val offsetStore: OffsetStore,
     private val shizukuManager: ShizukuSessionManager,
+    private val imuPoseManager: ImuPoseManager,
     fitToViewport: Boolean,
     private val onSurfaceReady: (Surface) -> Unit,
     private val onHudFeedback: (String) -> Unit
@@ -153,7 +156,8 @@ class GlassesGLSurfaceView(
             }
             OffsetCommand.Reset -> {
                 offsetStore.resetOffset()
-                onHudFeedback(customMessage ?: "Offset reset (0, 0)")
+                imuPoseManager.recenter(anchorCurrentOffset = false)
+                onHudFeedback(customMessage ?: "Offset reset (0, 0) & 3DoF recentered")
             }
             is OffsetCommand.AdjustScale -> {
                 offsetStore.adjustScale(command.delta)
@@ -191,6 +195,14 @@ class GlassesGLSurfaceView(
                     lastFrameNanos = 0L
                     Choreographer.getInstance().postFrameCallback(stickFrameCallback)
                 }
+            }
+            OffsetCommand.EmulateBlink -> {
+                val msg = imuPoseManager.triggerEmulatedBlink("Key")
+                onHudFeedback(msg)
+            }
+            OffsetCommand.RecenterImu -> {
+                val msg = imuPoseManager.recenter(anchorCurrentOffset = true)
+                onHudFeedback(msg)
             }
         }
         requestRender()

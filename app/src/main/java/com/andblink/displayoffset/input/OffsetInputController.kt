@@ -18,6 +18,10 @@ sealed interface OffsetCommand {
     data object ToggleGuides : OffsetCommand
     data object ToggleOffsetLock : OffsetCommand
     data class ContinuousVelocity(val vxPxPerSec: Float, val vyPxPerSec: Float) : OffsetCommand
+    /** Iteration 0 emulated singular blink: snaps offset to closest integer pixel via 3DoF IMU. */
+    data object EmulateBlink : OffsetCommand
+    /** Re-anchors the 3DoF IMU reference pose to the current head orientation. */
+    data object RecenterImu : OffsetCommand
 }
 
 data class KeyHandleResult(
@@ -70,7 +74,8 @@ class OffsetInputController(
         isShiftPressed = event.isShiftPressed,
         stepPx = stepPx,
         coarseStepPx = coarseStepPx,
-        offsetLockMode = offsetLockMode
+        offsetLockMode = offsetLockMode,
+        repeatCount = event.repeatCount
     )
 
     internal fun handleKey(
@@ -81,7 +86,8 @@ class OffsetInputController(
         isShiftPressed: Boolean,
         stepPx: Float,
         coarseStepPx: Float,
-        offsetLockMode: Boolean
+        offsetLockMode: Boolean,
+        repeatCount: Int = 0
     ): KeyHandleResult {
         val isDown = action == KeyEvent.ACTION_DOWN
         val isUp = action == KeyEvent.ACTION_UP
@@ -112,7 +118,11 @@ class OffsetInputController(
                 KeyEvent.KEYCODE_DPAD_UP -> KeyHandleResult(true, OffsetCommand.Nudge(0f, -step))
                 KeyEvent.KEYCODE_DPAD_DOWN -> KeyHandleResult(true, OffsetCommand.Nudge(0f, step))
                 KeyEvent.KEYCODE_0, KeyEvent.KEYCODE_MOVE_HOME ->
-                    KeyHandleResult(true, OffsetCommand.Reset, "Offset reset (0, 0)")
+                    if (shift) {
+                        KeyHandleResult(true, OffsetCommand.RecenterImu, "3DoF IMU recentered")
+                    } else {
+                        KeyHandleResult(true, OffsetCommand.Reset, "Offset reset (0, 0)")
+                    }
                 KeyEvent.KEYCODE_1 -> presetResult(1, shift)
                 KeyEvent.KEYCODE_2 -> presetResult(2, shift)
                 KeyEvent.KEYCODE_3 -> presetResult(3, shift)
@@ -125,6 +135,12 @@ class OffsetInputController(
                     KeyHandleResult(true, OffsetCommand.ToggleGuides, "Toggled border guides")
                 KeyEvent.KEYCODE_P ->
                     KeyHandleResult(true, OffsetCommand.ToggleOffsetLock, "Toggled Offset-Lock mode")
+                KeyEvent.KEYCODE_SPACE, KeyEvent.KEYCODE_B ->
+                    if (repeatCount == 0) {
+                        KeyHandleResult(true, OffsetCommand.EmulateBlink, "Emulated Blink (3DoF Snap)")
+                    } else {
+                        KeyHandleResult(consumed = true)
+                    }
                 else -> KeyHandleResult(consumed = false)
             }
         }
@@ -148,7 +164,11 @@ class OffsetInputController(
             }
         }
 
-        // 3) Direct D-pad / Arrow keys when Offset-Lock mode or L1 bumper is held
+        // 3) Direct D-pad / Arrow keys & 1-key Space blink trigger when Offset-Lock or L1 is active
+        if (gamepadActive && keyCode == KeyEvent.KEYCODE_SPACE) {
+            if (isUp || repeatCount > 0) return KeyHandleResult(consumed = true)
+            return KeyHandleResult(true, OffsetCommand.EmulateBlink, "Emulated Blink (3DoF Snap)")
+        }
         if (gamepadActive && isDirectionKey(keyCode)) {
             if (isUp) return KeyHandleResult(consumed = true)
             val step = if (shift || rightBumperHeld) coarseStepPx else stepPx
@@ -280,7 +300,9 @@ class OffsetInputController(
         KeyEvent.KEYCODE_MINUS,
         KeyEvent.KEYCODE_EQUALS,
         KeyEvent.KEYCODE_G,
-        KeyEvent.KEYCODE_P -> true
+        KeyEvent.KEYCODE_P,
+        KeyEvent.KEYCODE_SPACE,
+        KeyEvent.KEYCODE_B -> true
         else -> false
     }
 }

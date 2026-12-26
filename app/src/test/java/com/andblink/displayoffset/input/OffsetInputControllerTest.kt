@@ -133,5 +133,79 @@ class OffsetInputControllerTest {
         // Mid deflection (0.6 -> normalized 0.5 -> quadratic 0.25)
         assertEquals(0.25f, controller.applyDeadzoneCurve(0.6f), 0.001f)
     }
+
+    @Test
+    fun emulatedBlinkHotkeys_triggerOnCtrlAltSpace_andBareSpaceInOffsetLock() {
+        val controller = OffsetInputController()
+
+        // Ctrl+Alt+Space triggers EmulateBlink on first press, ignores key repeat
+        val ctrlAltSpace = controller.handleKey(
+            action = KeyEvent.ACTION_DOWN,
+            keyCode = KeyEvent.KEYCODE_SPACE,
+            isCtrlPressed = true,
+            isAltPressed = true,
+            isShiftPressed = false,
+            stepPx = 24f,
+            coarseStepPx = 96f,
+            offsetLockMode = false,
+            repeatCount = 0
+        )
+        assertTrue(ctrlAltSpace.consumed)
+        assertEquals(OffsetCommand.EmulateBlink, ctrlAltSpace.command)
+
+        val repeatSpace = controller.handleKey(
+            action = KeyEvent.ACTION_DOWN,
+            keyCode = KeyEvent.KEYCODE_SPACE,
+            isCtrlPressed = true,
+            isAltPressed = true,
+            isShiftPressed = false,
+            stepPx = 24f,
+            coarseStepPx = 96f,
+            offsetLockMode = false,
+            repeatCount = 1
+        )
+        assertTrue(repeatSpace.consumed)
+        assertEquals(null, repeatSpace.command)
+
+        // Bare Space passes through when Offset-Lock is OFF, triggers EmulateBlink when ON
+        val bareUnlocked = controller.handleKey(
+            action = KeyEvent.ACTION_DOWN,
+            keyCode = KeyEvent.KEYCODE_SPACE,
+            isCtrlPressed = false,
+            isAltPressed = false,
+            isShiftPressed = false,
+            stepPx = 24f,
+            coarseStepPx = 96f,
+            offsetLockMode = false
+        )
+        assertFalse(bareUnlocked.consumed)
+
+        val bareLocked = controller.handleKey(
+            action = KeyEvent.ACTION_DOWN,
+            keyCode = KeyEvent.KEYCODE_SPACE,
+            isCtrlPressed = false,
+            isAltPressed = false,
+            isShiftPressed = false,
+            stepPx = 24f,
+            coarseStepPx = 96f,
+            offsetLockMode = true
+        )
+        assertTrue(bareLocked.consumed)
+        assertEquals(OffsetCommand.EmulateBlink, bareLocked.command)
+
+        // Ctrl+Alt+Shift+0 recenters 3DoF IMU anchor
+        val recenter = controller.handleKey(
+            action = KeyEvent.ACTION_DOWN,
+            keyCode = KeyEvent.KEYCODE_0,
+            isCtrlPressed = true,
+            isAltPressed = true,
+            isShiftPressed = true,
+            stepPx = 24f,
+            coarseStepPx = 96f,
+            offsetLockMode = false
+        )
+        assertTrue(recenter.consumed)
+        assertEquals(OffsetCommand.RecenterImu, recenter.command)
+    }
 }
 

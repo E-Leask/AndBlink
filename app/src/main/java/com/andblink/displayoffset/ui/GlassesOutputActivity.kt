@@ -79,6 +79,7 @@ class GlassesOutputActivity : AppCompatActivity() {
             context = this,
             offsetStore = offsetStore,
             shizukuManager = shizukuManager,
+            imuPoseManager = app.imuPoseManager,
             fitToViewport = fitToViewport,
             onSurfaceReady = { surface -> attachVirtualDisplayToSurface(surface) },
             onHudFeedback = { message -> showTransientHud(message) }
