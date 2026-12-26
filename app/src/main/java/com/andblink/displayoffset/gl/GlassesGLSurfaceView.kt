@@ -66,6 +66,7 @@ class GlassesGLSurfaceView(
 
         renderer = OffsetGLRenderer(
             offsetStore = offsetStore,
+            imuPoseManager = imuPoseManager,
             fitToViewport = fitToViewport,
             onSurfaceReady = onSurfaceReady,
             onRequestRender = { requestRender() }
@@ -203,6 +204,10 @@ class GlassesGLSurfaceView(
             OffsetCommand.RecenterImu -> {
                 val msg = imuPoseManager.recenter(anchorCurrentOffset = true)
                 onHudFeedback(msg)
+            }
+            OffsetCommand.ToggleBlinkPreviewDot -> {
+                val enabled = imuPoseManager.toggleBlinkPreviewDot()
+                onHudFeedback("Blink Center Dot: ${if (enabled) "ON" else "OFF"}")
             }
         }
         requestRender()

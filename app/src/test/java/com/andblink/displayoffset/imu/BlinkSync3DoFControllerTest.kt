@@ -84,4 +84,21 @@ class BlinkSync3DoFControllerTest {
         assertEquals(0, snap.targetOffsetX)
         assertEquals(-50, snap.targetOffsetY)
     }
+
+    @Test
+    fun previewBlinkTarget_matchesSnapAndClampsToBounds() {
+        val controller = BlinkSync3DoFController(pxPerDeg = 50f, deadbandPx = 1)
+        controller.onImuSample(1_000_000L, Quaternion.IDENTITY)
+        controller.onImuSample(
+            1_100_000L,
+            (Quaternion.fromAxisAngleDeg(0f, 1f, 0f, 3.0f) *
+                Quaternion.fromAxisAngleDeg(1f, 0f, 0f, -2.0f)).normalized()
+        )
+
+        val preview = controller.previewBlinkTarget(maxOffsetX = 120f, maxOffsetY = 200f)
+        assertTrue(preview != null)
+        // +3.0 * 50 = +150 clamped to +120; -2.0 * 50 = -100 within ±200
+        assertEquals(120, preview!!.targetOffsetX)
+        assertEquals(-100, preview.targetOffsetY)
+    }
 }

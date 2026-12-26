@@ -316,6 +316,11 @@ class MainActivity : AppCompatActivity() {
                 imuPoseManager.setInvertAxes(binding.switchInvertYaw.isChecked, isChecked)
             }
         }
+        binding.switchBlinkPreviewDot.setOnCheckedChangeListener { _, isChecked ->
+            if (!updatingImuUi) {
+                imuPoseManager.setShowBlinkPreviewDot(isChecked)
+            }
+        }
 
         // Launch apps onto the Virtual Desktop
         binding.btnLaunchDesktopHome.setOnClickListener {
@@ -438,6 +443,9 @@ class MainActivity : AppCompatActivity() {
                         }
                         if (binding.switchInvertPitch.isChecked != imu.invertPitch) {
                             binding.switchInvertPitch.isChecked = imu.invertPitch
+                        }
+                        if (binding.switchBlinkPreviewDot.isChecked != imu.showBlinkPreviewDot) {
+                            binding.switchBlinkPreviewDot.isChecked = imu.showBlinkPreviewDot
                         }
                         binding.btnEmulateBlink.isEnabled = imu.mode != ImuSourceMode.OFF
                         updatingImuUi = false
@@ -799,6 +807,10 @@ class MainActivity : AppCompatActivity() {
             OffsetCommand.RecenterImu -> {
                 val msg = imuPoseManager.recenter(anchorCurrentOffset = true)
                 Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+            }
+            OffsetCommand.ToggleBlinkPreviewDot -> {
+                val enabled = imuPoseManager.toggleBlinkPreviewDot()
+                Toast.makeText(this, "Blink Center Dot: ${if (enabled) "ON" else "OFF"}", Toast.LENGTH_SHORT).show()
             }
         }
     }

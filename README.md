@@ -52,6 +52,7 @@ Enable **Show Floating Preset Pad** in Card 3 to float a compact, non-focusable 
 |---|---|
 | `Ctrl + Alt + Space` or `Ctrl + Alt + B` | **Emulate Blink (Iteration 0):** snap offset to closest integer pixel via 3DoF IMU (VITURE Pro 2 USB or Phone IMU) |
 | `Space` *(when Offset-Lock is ON)* | 1-key Emulate Blink (3DoF snap) |
+| `Ctrl + Alt + D` | Toggle **Blink Center Dot** (preview where the screen centers on a blink) |
 | `Ctrl + Alt + Shift + 0` | Recenter 3DoF IMU anchor at current offset |
 | `Ctrl + Alt + Arrow Keys` | Nudge desktop ±24 px |
 | `Ctrl + Alt + Shift + Arrow Keys` | Coarse jump ±96 px |

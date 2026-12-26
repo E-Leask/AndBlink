@@ -6,6 +6,8 @@ import android.opengl.GLES20
 import android.opengl.GLSurfaceView
 import android.util.Log
 import android.view.Surface
+import com.andblink.displayoffset.imu.ImuPoseManager
+import com.andblink.displayoffset.imu.ImuSourceMode
 import com.andblink.displayoffset.input.InputCoordinateMapper
 import com.andblink.displayoffset.state.OffsetStore
 import java.nio.ByteBuffer
@@ -14,6 +16,9 @@ import java.nio.FloatBuffer
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 
 /**
  * OpenGL ES 2.0 renderer that receives frames directly from the Shizuku VirtualDisplay via a
@@ -22,6 +27,7 @@ import javax.microedition.khronos.opengles.GL10
  */
 class OffsetGLRenderer(
     private val offsetStore: OffsetStore,
+    private val imuPoseManager: ImuPoseManager,
     private val fitToViewport: Boolean,
     private val onSurfaceReady: (Surface) -> Unit,
     private val onRequestRender: () -> Unit
@@ -76,6 +82,9 @@ class OffsetGLRenderer(
 
     // 4 vertices (x, y) for GL_LINE_LOOP border guide
     private val borderVertices: FloatBuffer = createFloatBuffer(8)
+
+    // Pre-allocated vertex buffer for GL_TRIANGLE_FAN blink-center preview dot (center + N+1 rim points)
+    private val dotVertices: FloatBuffer = createFloatBuffer((DOT_SEGMENTS + 2) * 2)
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
         GLES20.glClearColor(0f, 0f, 0f, 1f)
@@ -235,6 +244,76 @@ class OffsetGLRenderer(
             GLES20.glDrawArrays(GLES20.GL_LINE_LOOP, 0, 4)
             GLES20.glDisableVertexAttribArray(guidePosHandle)
         }
+
+        // 3. Optional Blink Center Preview Dot — shows exact screen center after a blink snap
+        val imuStatus = imuPoseManager.status.value
+        if (imuStatus.showBlinkPreviewDot &&
+            imuStatus.mode != ImuSourceMode.OFF &&
+            imuStatus.hasPreviewTarget
+        ) {
+            drawBlinkCenterPreviewDot(
+                targetOffsetX = imuStatus.previewTargetX.toFloat(),
+                targetOffsetY = imuStatus.previewTargetY.toFloat()
+            )
+        }
+    }
+
+    private fun drawBlinkCenterPreviewDot(targetOffsetX: Float, targetOffsetY: Float) {
+        val rawCenterX = viewportWidth * 0.5f + targetOffsetX
+        val rawCenterY = viewportHeight * 0.5f + targetOffsetY
+        val margin = DOT_OUTER_RADIUS_PX + 2f
+        val clampedX = rawCenterX.coerceIn(margin, (viewportWidth - margin).coerceAtLeast(margin))
+        val clampedY = rawCenterY.coerceIn(margin, (viewportHeight - margin).coerceAtLeast(margin))
+        val isClampedToEdge = (clampedX != rawCenterX) || (clampedY != rawCenterY)
+
+        GLES20.glEnable(GLES20.GL_BLEND)
+        GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+        GLES20.glUseProgram(guideProgram)
+        GLES20.glEnableVertexAttribArray(guidePosHandle)
+
+        // Outer dark contrast halo so dot stays crisp over both bright windows and pure black
+        drawFilledCirclePx(clampedX, clampedY, DOT_OUTER_RADIUS_PX, 0.05f, 0.07f, 0.12f, 0.85f)
+
+        // Inner dot: bright emerald when on-screen, amber when clamped to viewport edge
+        if (isClampedToEdge) {
+            drawFilledCirclePx(clampedX, clampedY, DOT_INNER_RADIUS_PX, 0.98f, 0.75f, 0.14f, 0.95f)
+        } else {
+            drawFilledCirclePx(clampedX, clampedY, DOT_INNER_RADIUS_PX, 0.13f, 0.90f, 0.55f, 0.95f)
+        }
+
+        GLES20.glDisableVertexAttribArray(guidePosHandle)
+        GLES20.glDisable(GLES20.GL_BLEND)
+    }
+
+    private fun drawFilledCirclePx(
+        cxPx: Float,
+        cyPx: Float,
+        radiusPx: Float,
+        r: Float,
+        g: Float,
+        b: Float,
+        a: Float
+    ) {
+        val invW = 2f / viewportWidth.toFloat()
+        val invH = 2f / viewportHeight.toFloat()
+        val cxNdc = cxPx * invW - 1f
+        val cyNdc = 1f - cyPx * invH
+        val rxNdc = radiusPx * invW
+        val ryNdc = radiusPx * invH
+
+        dotVertices.position(0)
+        dotVertices.put(cxNdc)
+        dotVertices.put(cyNdc)
+        for (i in 0..DOT_SEGMENTS) {
+            val angle = (2.0 * PI * i) / DOT_SEGMENTS
+            dotVertices.put(cxNdc + rxNdc * cos(angle).toFloat())
+            dotVertices.put(cyNdc + ryNdc * sin(angle).toFloat())
+        }
+        dotVertices.position(0)
+
+        GLES20.glUniform4f(guideColorHandle, r, g, b, a)
+        GLES20.glVertexAttribPointer(guidePosHandle, 2, GLES20.GL_FLOAT, false, 0, dotVertices)
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_FAN, 0, DOT_SEGMENTS + 2)
     }
 
     fun release() {
@@ -302,6 +381,9 @@ class OffsetGLRenderer(
 
     companion object {
         private const val TAG = "OffsetGLRenderer"
+        private const val DOT_SEGMENTS = 24
+        private const val DOT_OUTER_RADIUS_PX = 9f
+        private const val DOT_INNER_RADIUS_PX = 5.5f
 
         private const val TEX_VERTEX_SHADER = """
             attribute vec2 aPosition;

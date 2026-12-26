@@ -15,6 +15,13 @@ data class BlinkSnapResult(
     val reason: String
 )
 
+data class BlinkTargetPreview(
+    val targetOffsetX: Int,
+    val targetOffsetY: Int,
+    val deltaYawDeg: Float,
+    val deltaPitchDeg: Float
+)
+
 data class ImuPoseSample(
     val timestampUs: Long,
     val quaternion: Quaternion,
@@ -104,6 +111,32 @@ class BlinkSync3DoFController(
         val ref = referencePose ?: return 0f to 0f
         val (yaw, pitch) = latest.quaternion.relativeYawPitchDeg(ref)
         return applySignInversion(yaw, pitch)
+    }
+
+    /**
+     * Computes where the screen offset would snap if a blink occurred right now, rounded to the
+     * closest integer pixel and clamped to `[±maxOffsetX, ±maxOffsetY]`.
+     */
+    @Synchronized
+    fun previewBlinkTarget(
+        maxOffsetX: Float = Float.POSITIVE_INFINITY,
+        maxOffsetY: Float = Float.POSITIVE_INFINITY
+    ): BlinkTargetPreview? {
+        val latest = latestSampleLocked() ?: return null
+        val ref = referencePose ?: latest.quaternion
+        val (rawYawDeg, rawPitchDeg) = latest.quaternion.relativeYawPitchDeg(ref)
+        val (yawDeg, pitchDeg) = applySignInversion(rawYawDeg, rawPitchDeg)
+        val gain = pxPerDeg
+        val rawX = (baseOffsetX + yawDeg * gain).roundToInt().toFloat()
+        val rawY = (baseOffsetY + pitchDeg * gain).roundToInt().toFloat()
+        val clampedX = if (maxOffsetX.isFinite()) rawX.coerceIn(-maxOffsetX, maxOffsetX).roundToInt() else rawX.roundToInt()
+        val clampedY = if (maxOffsetY.isFinite()) rawY.coerceIn(-maxOffsetY, maxOffsetY).roundToInt() else rawY.roundToInt()
+        return BlinkTargetPreview(
+            targetOffsetX = clampedX,
+            targetOffsetY = clampedY,
+            deltaYawDeg = yawDeg,
+            deltaPitchDeg = pitchDeg
+        )
     }
 
     /**

@@ -22,6 +22,8 @@ sealed interface OffsetCommand {
     data object EmulateBlink : OffsetCommand
     /** Re-anchors the 3DoF IMU reference pose to the current head orientation. */
     data object RecenterImu : OffsetCommand
+    /** Toggles the small preview dot showing where the screen would center on a blink. */
+    data object ToggleBlinkPreviewDot : OffsetCommand
 }
 
 data class KeyHandleResult(
@@ -133,6 +135,8 @@ class OffsetInputController(
                     KeyHandleResult(true, OffsetCommand.AdjustScale(0.05f))
                 KeyEvent.KEYCODE_G ->
                     KeyHandleResult(true, OffsetCommand.ToggleGuides, "Toggled border guides")
+                KeyEvent.KEYCODE_D ->
+                    KeyHandleResult(true, OffsetCommand.ToggleBlinkPreviewDot, "Toggled Blink Center Dot")
                 KeyEvent.KEYCODE_P ->
                     KeyHandleResult(true, OffsetCommand.ToggleOffsetLock, "Toggled Offset-Lock mode")
                 KeyEvent.KEYCODE_SPACE, KeyEvent.KEYCODE_B ->
@@ -300,6 +304,7 @@ class OffsetInputController(
         KeyEvent.KEYCODE_MINUS,
         KeyEvent.KEYCODE_EQUALS,
         KeyEvent.KEYCODE_G,
+        KeyEvent.KEYCODE_D,
         KeyEvent.KEYCODE_P,
         KeyEvent.KEYCODE_SPACE,
         KeyEvent.KEYCODE_B -> true

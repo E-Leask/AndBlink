@@ -46,6 +46,10 @@ data class ImuStatus(
     val pxPerDeg: Float = BlinkSync3DoFController.DEFAULT_VITURE_PRO2_PX_PER_DEG,
     val invertYaw: Boolean = false,
     val invertPitch: Boolean = false,
+    val showBlinkPreviewDot: Boolean = false,
+    val hasPreviewTarget: Boolean = false,
+    val previewTargetX: Int = 0,
+    val previewTargetY: Int = 0,
     val lastSnapSummary: String = "No blink snap yet"
 )
 
@@ -77,7 +81,8 @@ class ImuPoseManager(
         ImuStatus(
             pxPerDeg = controller.pxPerDeg,
             invertYaw = controller.invertYaw,
-            invertPitch = controller.invertPitch
+            invertPitch = controller.invertPitch,
+            showBlinkPreviewDot = prefs.getBoolean(KEY_SHOW_BLINK_PREVIEW_DOT, false)
         )
     )
     val status: StateFlow<ImuStatus> = _status.asStateFlow()
@@ -183,7 +188,10 @@ class ImuPoseManager(
                 connected = false,
                 sampleCount = 0L,
                 deltaYawDeg = 0f,
-                deltaPitchDeg = 0f
+                deltaPitchDeg = 0f,
+                hasPreviewTarget = false,
+                previewTargetX = cur.offsetX.roundToInt(),
+                previewTargetY = cur.offsetY.roundToInt()
             )
         }
 
@@ -206,6 +214,7 @@ class ImuPoseManager(
         controller.pxPerDeg = clamped
         prefs.edit().putFloat(KEY_PX_PER_DEG, clamped).apply()
         _status.update { it.copy(pxPerDeg = clamped) }
+        maybePublishTelemetry(force = true)
     }
 
     fun setInvertAxes(invertYaw: Boolean, invertPitch: Boolean) {
@@ -217,6 +226,18 @@ class ImuPoseManager(
             .apply()
         _status.update { it.copy(invertYaw = invertYaw, invertPitch = invertPitch) }
         maybePublishTelemetry(force = true)
+    }
+
+    fun setShowBlinkPreviewDot(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_SHOW_BLINK_PREVIEW_DOT, enabled).apply()
+        _status.update { it.copy(showBlinkPreviewDot = enabled) }
+        maybePublishTelemetry(force = true)
+    }
+
+    fun toggleBlinkPreviewDot(): Boolean {
+        val next = !_status.value.showBlinkPreviewDot
+        setShowBlinkPreviewDot(next)
+        return next
     }
 
     /**
@@ -513,15 +534,28 @@ class ImuPoseManager(
 
     private fun maybePublishTelemetry(force: Boolean = false) {
         val nowMs = SystemClock.elapsedRealtime()
-        if (!force && nowMs - lastUiPublishMs < UI_PUBLISH_INTERVAL_MS) return
+        val intervalMs = if (_status.value.showBlinkPreviewDot) {
+            PREVIEW_PUBLISH_INTERVAL_MS
+        } else {
+            UI_PUBLISH_INTERVAL_MS
+        }
+        if (!force && nowMs - lastUiPublishMs < intervalMs) return
         lastUiPublishMs = nowMs
-        val (yaw, pitch) = controller.currentRelativeYawPitchDeg()
+
+        val os = offsetStore.current
+        val preview = controller.previewBlinkTarget(
+            maxOffsetX = os.virtualWidth * 1.25f,
+            maxOffsetY = os.virtualHeight * 1.25f
+        )
         val samples = controller.totalSamples()
         _status.update {
             it.copy(
                 sampleCount = samples,
-                deltaYawDeg = yaw,
-                deltaPitchDeg = pitch
+                deltaYawDeg = preview?.deltaYawDeg ?: 0f,
+                deltaPitchDeg = preview?.deltaPitchDeg ?: 0f,
+                hasPreviewTarget = preview != null,
+                previewTargetX = preview?.targetOffsetX ?: os.offsetX.roundToInt(),
+                previewTargetY = preview?.targetOffsetY ?: os.offsetY.roundToInt()
             )
         }
     }
@@ -541,7 +575,9 @@ class ImuPoseManager(
         private const val KEY_PX_PER_DEG = "imu_px_per_deg"
         private const val KEY_INVERT_YAW = "imu_invert_yaw"
         private const val KEY_INVERT_PITCH = "imu_invert_pitch"
+        private const val KEY_SHOW_BLINK_PREVIEW_DOT = "imu_show_blink_preview_dot"
         private const val ACTION_USB_PERMISSION = "com.andblink.displayoffset.action.USB_PERMISSION"
-        private const val UI_PUBLISH_INTERVAL_MS = 66L // ~15 Hz UI readout updates
+        private const val UI_PUBLISH_INTERVAL_MS = 66L // ~15 Hz dashboard updates
+        private const val PREVIEW_PUBLISH_INTERVAL_MS = 16L // ~60 Hz smooth blink-target dot updates
     }
 }

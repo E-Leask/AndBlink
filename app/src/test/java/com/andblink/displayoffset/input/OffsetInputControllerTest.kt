@@ -206,6 +206,20 @@ class OffsetInputControllerTest {
         )
         assertTrue(recenter.consumed)
         assertEquals(OffsetCommand.RecenterImu, recenter.command)
+
+        // Ctrl+Alt+D toggles the Blink Center Dot preview
+        val toggleDot = controller.handleKey(
+            action = KeyEvent.ACTION_DOWN,
+            keyCode = KeyEvent.KEYCODE_D,
+            isCtrlPressed = true,
+            isAltPressed = true,
+            isShiftPressed = false,
+            stepPx = 24f,
+            coarseStepPx = 96f,
+            offsetLockMode = false
+        )
+        assertTrue(toggleDot.consumed)
+        assertEquals(OffsetCommand.ToggleBlinkPreviewDot, toggleDot.command)
     }
 }
 

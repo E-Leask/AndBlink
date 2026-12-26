@@ -152,10 +152,22 @@ class GlassesOutputActivity : AppCompatActivity() {
     }
 
     private fun observeOffsetState() {
+        val imuPoseManager = (application as AndBlinkApplication).imuPoseManager
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-                offsetStore.state.collect {
-                    glSurfaceView.requestRender()
+                launch {
+                    offsetStore.state.collect {
+                        glSurfaceView.requestRender()
+                    }
+                }
+                launch {
+                    var wasShowingDot = false
+                    imuPoseManager.status.collect { imu ->
+                        if (imu.showBlinkPreviewDot || wasShowingDot) {
+                            glSurfaceView.requestRender()
+                        }
+                        wasShowingDot = imu.showBlinkPreviewDot
+                    }
                 }
             }
         }
