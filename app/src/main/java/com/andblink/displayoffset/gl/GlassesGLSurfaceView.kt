@@ -133,6 +133,7 @@ class GlassesGLSurfaceView(
         val virtualId = state.activeVirtualDisplayId
         if (virtualId < 0) return false
 
+        val actionButton = InputCoordinateMapper.resolveActionButton(event)
         val remapped = InputCoordinateMapper.remapMotionEvent(
             source = event,
             rect = renderer.lastDisplayRect,
@@ -141,7 +142,7 @@ class GlassesGLSurfaceView(
         ) ?: return false
 
         return try {
-            shizukuManager.injectMotionEvent(remapped, virtualId)
+            shizukuManager.injectMotionEvent(remapped, virtualId, actionButton)
             true
         } finally {
             remapped.recycle()

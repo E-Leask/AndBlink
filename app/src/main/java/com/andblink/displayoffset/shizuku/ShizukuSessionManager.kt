@@ -259,9 +259,19 @@ class ShizukuSessionManager(private val context: Context) {
         return runCatching { service?.virtualDisplayId ?: -1 }.getOrDefault(-1)
     }
 
-    fun injectMotionEvent(event: MotionEvent, targetDisplayId: Int): Boolean {
+    fun injectMotionEvent(
+        event: MotionEvent,
+        targetDisplayId: Int,
+        actionButton: Int = 0
+    ): Boolean {
         val svc = service ?: return false
-        return runCatching { svc.injectMotionEvent(event, targetDisplayId) }.getOrDefault(false)
+        return runCatching {
+            if (actionButton != 0) {
+                svc.injectMotionEventWithButton(event, targetDisplayId, actionButton)
+            } else {
+                svc.injectMotionEvent(event, targetDisplayId)
+            }
+        }.getOrDefault(false)
     }
 
     fun injectKeyEvent(event: KeyEvent, targetDisplayId: Int): Boolean {

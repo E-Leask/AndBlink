@@ -1,5 +1,6 @@
 package com.andblink.displayoffset.input
 
+import android.view.MotionEvent
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -140,6 +141,52 @@ class InputCoordinateMapperTest {
         assertEquals(28f, rect5x4.topPx, 0.001f)
         assertEquals(1600f, rect5x4.rightPx, 0.001f)
         assertEquals(1052f, rect5x4.bottomPx, 0.001f)
+    }
+
+    @Test
+    fun resolveActionButton_preservesMouseButtonForPressAndReleaseOnly() {
+        assertEquals(
+            MotionEvent.BUTTON_PRIMARY,
+            InputCoordinateMapper.resolveActionButton(
+                actionMasked = MotionEvent.ACTION_BUTTON_PRESS,
+                actionButton = MotionEvent.BUTTON_PRIMARY,
+                buttonState = MotionEvent.BUTTON_PRIMARY
+            )
+        )
+        assertEquals(
+            MotionEvent.BUTTON_SECONDARY,
+            InputCoordinateMapper.resolveActionButton(
+                actionMasked = MotionEvent.ACTION_BUTTON_RELEASE,
+                actionButton = MotionEvent.BUTTON_SECONDARY,
+                buttonState = 0
+            )
+        )
+        // Fallback to buttonState if an input source omits actionButton on press
+        assertEquals(
+            MotionEvent.BUTTON_TERTIARY,
+            InputCoordinateMapper.resolveActionButton(
+                actionMasked = MotionEvent.ACTION_BUTTON_PRESS,
+                actionButton = 0,
+                buttonState = MotionEvent.BUTTON_TERTIARY
+            )
+        )
+        // Non-button events should not carry an actionButton
+        assertEquals(
+            0,
+            InputCoordinateMapper.resolveActionButton(
+                actionMasked = MotionEvent.ACTION_DOWN,
+                actionButton = MotionEvent.BUTTON_PRIMARY,
+                buttonState = MotionEvent.BUTTON_PRIMARY
+            )
+        )
+        assertEquals(
+            0,
+            InputCoordinateMapper.resolveActionButton(
+                actionMasked = MotionEvent.ACTION_HOVER_MOVE,
+                actionButton = MotionEvent.BUTTON_PRIMARY,
+                buttonState = 0
+            )
+        )
     }
 }
 

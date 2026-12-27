@@ -126,6 +126,15 @@ class DisplayOffsetUserService : IDisplayOffsetService.Stub {
         return HiddenApiBridge.injectInputEvent(event, targetDisplayId)
     }
 
+    override fun injectMotionEventWithButton(
+        event: MotionEvent?,
+        targetDisplayId: Int,
+        actionButton: Int
+    ): Boolean {
+        if (event == null || targetDisplayId < 0) return false
+        return HiddenApiBridge.injectInputEvent(event, targetDisplayId, actionButton)
+    }
+
     override fun injectKeyEvent(event: KeyEvent?, targetDisplayId: Int): Boolean {
         if (event == null || targetDisplayId < 0) return false
         return HiddenApiBridge.injectInputEvent(event, targetDisplayId)

@@ -79,5 +79,12 @@ interface IDisplayOffsetService {
      * preset widget can appear over other phone apps without manual Settings navigation.
      */
     boolean grantOverlayPermission(String packageName) = 12;
+
+    /**
+     * Injects a remapped MotionEvent targeting the specified displayId while restoring its
+     * actionButton (e.g. BUTTON_PRIMARY / BUTTON_SECONDARY) via MotionEvent.setActionButton()
+     * so Chromium/WebView and desktop apps receive ACTION_BUTTON_PRESS / ACTION_BUTTON_RELEASE.
+     */
+    boolean injectMotionEventWithButton(in MotionEvent event, int targetDisplayId, int actionButton) = 13;
 }
 

@@ -7,6 +7,7 @@ import android.hardware.display.VirtualDisplay
 import android.os.Build
 import android.util.Log
 import android.view.InputEvent
+import android.view.MotionEvent
 import android.view.Surface
 
 /**
@@ -185,12 +186,19 @@ internal object HiddenApiBridge {
     }
 
     /**
-     * Sets target displayId on a MotionEvent or KeyEvent and injects it asynchronously via
-     * InputManagerGlobal (Android 14+) or InputManager (Android 12–13).
+     * Sets target displayId (and optional mouse actionButton) on a MotionEvent or KeyEvent and
+     * injects it asynchronously via InputManagerGlobal (Android 14+) or InputManager (Android 12–13).
      */
-    fun injectInputEvent(event: InputEvent, targetDisplayId: Int): Boolean {
+    fun injectInputEvent(
+        event: InputEvent,
+        targetDisplayId: Int,
+        actionButton: Int = 0
+    ): Boolean {
         return try {
             setDisplayId(event, targetDisplayId)
+            if (actionButton != 0 && event is MotionEvent) {
+                setActionButton(event, actionButton)
+            }
             val (instance, method) = resolveInputInjector()
             method.invoke(instance, event, INJECT_INPUT_EVENT_MODE_ASYNC) as? Boolean ?: false
         } catch (t: Throwable) {
@@ -199,9 +207,26 @@ internal object HiddenApiBridge {
         }
     }
 
+    @Volatile
+    private var cachedSetDisplayIdMethod: java.lang.reflect.Method? = null
+
+    @Volatile
+    private var cachedSetActionButtonMethod: java.lang.reflect.Method? = null
+
     private fun setDisplayId(event: InputEvent, displayId: Int) {
-        val method = InputEvent::class.java.getMethod("setDisplayId", Int::class.javaPrimitiveType)
+        val method = cachedSetDisplayIdMethod ?: InputEvent::class.java.getMethod(
+            "setDisplayId",
+            Int::class.javaPrimitiveType
+        ).also { cachedSetDisplayIdMethod = it }
         method.invoke(event, displayId)
+    }
+
+    private fun setActionButton(event: MotionEvent, actionButton: Int) {
+        val method = cachedSetActionButtonMethod ?: MotionEvent::class.java.getMethod(
+            "setActionButton",
+            Int::class.javaPrimitiveType
+        ).also { cachedSetActionButtonMethod = it }
+        method.invoke(event, actionButton)
     }
 
     @Volatile

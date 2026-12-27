@@ -92,8 +92,39 @@ object InputCoordinateMapper {
     }
 
     /**
+     * Resolves the mouse/stylus button associated with [MotionEvent.ACTION_BUTTON_PRESS] or
+     * [MotionEvent.ACTION_BUTTON_RELEASE].
+     *
+     * Because the multi-arg [MotionEvent.obtain] resets `actionButton` to 0, callers must pass
+     * this value alongside the remapped event so the privileged Shizuku service restores it via
+     * `MotionEvent.setActionButton()` before injecting (required by Chromium / Blink web clicks).
+     */
+    fun resolveActionButton(source: MotionEvent): Int = resolveActionButton(
+        actionMasked = source.actionMasked,
+        actionButton = source.actionButton,
+        buttonState = source.buttonState
+    )
+
+    internal fun resolveActionButton(
+        actionMasked: Int,
+        actionButton: Int,
+        buttonState: Int
+    ): Int {
+        if (actionMasked != MotionEvent.ACTION_BUTTON_PRESS &&
+            actionMasked != MotionEvent.ACTION_BUTTON_RELEASE
+        ) {
+            return 0
+        }
+        if (actionButton != 0) return actionButton
+        return if (actionMasked == MotionEvent.ACTION_BUTTON_PRESS) buttonState else 0
+    }
+
+    /**
      * Clones a [MotionEvent] with all pointer coordinates remapped into virtual desktop pixel space,
      * preserving mouse buttons, hover actions, scroll axes, and multitouch pointer IDs.
+     *
+     * Clears obscured/tainted window flags (`flags = 0`) so transient overlays never cause target
+     * apps to reject injected clicks.
      *
      * Returns null if the primary pointer is outside the virtual desktop bounds (except UP/CANCEL
      * events so in-progress drags always finish cleanly).
@@ -148,7 +179,7 @@ object InputCoordinateMapper {
             source.deviceId,
             source.edgeFlags,
             effectiveSource,
-            source.flags
+            0
         )
     }
 }
