@@ -92,6 +92,29 @@ object InputCoordinateMapper {
     }
 
     /**
+     * Returns the fraction `[0.0, 1.0]` of the virtual desktop quad that intersects the visible
+     * viewport `[0, viewportWidth] x [0, viewportHeight]`. Used to detect when persisted or live
+     * offsets have pushed the desktop completely off-screen (rendering pure black).
+     */
+    fun visibleFraction(
+        rect: DisplayRect,
+        viewportWidth: Int,
+        viewportHeight: Int
+    ): Float {
+        val quadArea = rect.widthPx * rect.heightPx
+        if (!quadArea.isFinite() || quadArea <= 0f || viewportWidth <= 0 || viewportHeight <= 0) {
+            return 0f
+        }
+        val interLeft = maxOf(0f, rect.leftPx)
+        val interTop = maxOf(0f, rect.topPx)
+        val interRight = minOf(viewportWidth.toFloat(), rect.rightPx)
+        val interBottom = minOf(viewportHeight.toFloat(), rect.bottomPx)
+        val interW = (interRight - interLeft).coerceAtLeast(0f)
+        val interH = (interBottom - interTop).coerceAtLeast(0f)
+        return ((interW * interH) / quadArea).coerceIn(0f, 1f)
+    }
+
+    /**
      * Resolves the mouse/stylus button associated with [MotionEvent.ACTION_BUTTON_PRESS] or
      * [MotionEvent.ACTION_BUTTON_RELEASE].
      *

@@ -22,6 +22,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.andblink.displayoffset.AndBlinkApplication
 import com.andblink.displayoffset.gl.GlassesGLSurfaceView
+import com.andblink.displayoffset.input.InputCoordinateMapper
 import com.andblink.displayoffset.service.GlassesSessionService
 import com.andblink.displayoffset.shizuku.ShizukuSessionManager
 import com.andblink.displayoffset.state.OffsetStore
@@ -138,11 +139,27 @@ class GlassesOutputActivity : AppCompatActivity() {
             withContext(Dispatchers.Main) {
                 if (isFinishing || isDestroyed) return@withContext
                 if (displayId >= 0) {
+                    val wasFreshStart = !virtualDisplayCreated
                     virtualDisplayCreated = true
                     offsetStore.setActiveSession(displayId, targetDisplayId)
-                    showTransientHud(
-                        "Virtual Desktop #$displayId active (${state.virtualWidth}×${state.virtualHeight}) — Ctrl+Alt+Arrows to offset"
+
+                    val viewW = glSurfaceView.width.takeIf { it > 0 } ?: state.virtualWidth
+                    val viewH = glSurfaceView.height.takeIf { it > 0 } ?: state.virtualHeight
+                    val autoCentered = wasFreshStart && offsetStore.ensureVisibleForViewport(
+                        viewportWidth = viewW,
+                        viewportHeight = viewH,
+                        fitToViewport = fitToViewport
                     )
+                    if (autoCentered) {
+                        (application as AndBlinkApplication).imuPoseManager.recenter(anchorCurrentOffset = false)
+                        showTransientHud(
+                            "Virtual Desktop #$displayId auto-centered (saved offset was off-screen)"
+                        )
+                    } else {
+                        showTransientHud(
+                            "Virtual Desktop #$displayId active (${state.virtualWidth}×${state.virtualHeight}) — Ctrl+Alt+Arrows to offset"
+                        )
+                    }
                 } else {
                     Log.e(TAG, "Failed to create VirtualDisplay via Shizuku")
                     showTransientHud("VirtualDisplay failed — check Shizuku connection & logs")
@@ -156,8 +173,30 @@ class GlassesOutputActivity : AppCompatActivity() {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch {
-                    offsetStore.state.collect {
+                    var wasOffScreen = false
+                    offsetStore.state.collect { s ->
                         glSurfaceView.requestRender()
+                        val viewW = glSurfaceView.width
+                        val viewH = glSurfaceView.height
+                        if (viewW > 0 && viewH > 0 && s.activeVirtualDisplayId >= 0) {
+                            val rect = InputCoordinateMapper.computeDisplayRect(
+                                viewportWidth = viewW,
+                                viewportHeight = viewH,
+                                virtualWidth = s.virtualWidth,
+                                virtualHeight = s.virtualHeight,
+                                offsetX = s.offsetX,
+                                offsetY = s.offsetY,
+                                scale = s.scale,
+                                fitToViewport = fitToViewport
+                            )
+                            val isOffScreen = InputCoordinateMapper.visibleFraction(rect, viewW, viewH) <= 0f
+                            if (isOffScreen && !wasOffScreen) {
+                                showTransientHud(
+                                    "Desktop off-screen (X=${s.offsetX.toInt()}, Y=${s.offsetY.toInt()}) — press Ctrl+Alt+0 or tap 0,0"
+                                )
+                            }
+                            wasOffScreen = isOffScreen
+                        }
                     }
                 }
                 launch {

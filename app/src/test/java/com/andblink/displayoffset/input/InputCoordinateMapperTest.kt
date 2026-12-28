@@ -188,5 +188,46 @@ class InputCoordinateMapperTest {
             )
         )
     }
+
+    @Test
+    fun visibleFraction_detectsOffScreenPersistedOffsets() {
+        val centered = InputCoordinateMapper.computeDisplayRect(
+            viewportWidth = 1920,
+            viewportHeight = 1080,
+            virtualWidth = 1920,
+            virtualHeight = 1080,
+            offsetX = 0f,
+            offsetY = 0f,
+            scale = 1.0f,
+            fitToViewport = false
+        )
+        assertEquals(1.0f, InputCoordinateMapper.visibleFraction(centered, 1920, 1080), 0.001f)
+
+        // Default preset P1 (-240, -160): (1680 * 920) / (1920 * 1080) ≈ 0.745
+        val preset = InputCoordinateMapper.computeDisplayRect(
+            viewportWidth = 1920,
+            viewportHeight = 1080,
+            virtualWidth = 1920,
+            virtualHeight = 1080,
+            offsetX = -240f,
+            offsetY = -160f,
+            scale = 1.0f,
+            fitToViewport = false
+        )
+        assertTrue(InputCoordinateMapper.visibleFraction(preset, 1920, 1080) > 0.7f)
+
+        // Completely pushed off-screen (+2400, -940) -> 0% visible
+        val offScreen = InputCoordinateMapper.computeDisplayRect(
+            viewportWidth = 1920,
+            viewportHeight = 1080,
+            virtualWidth = 1920,
+            virtualHeight = 1080,
+            offsetX = 2400f,
+            offsetY = -940f,
+            scale = 1.0f,
+            fitToViewport = false
+        )
+        assertEquals(0.0f, InputCoordinateMapper.visibleFraction(offScreen, 1920, 1080), 0.0001f)
+    }
 }
 

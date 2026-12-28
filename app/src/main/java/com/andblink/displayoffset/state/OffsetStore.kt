@@ -2,6 +2,7 @@ package com.andblink.displayoffset.state
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.andblink.displayoffset.input.InputCoordinateMapper
 import com.andblink.displayoffset.model.OffsetPreset
 import com.andblink.displayoffset.model.OffsetState
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -36,20 +37,90 @@ class OffsetStore(context: Context) {
                 scale = prefs.getFloat("preset_${def.slot}_scale", def.scale)
             )
         }
+        val virtualWidth = prefs.getInt(KEY_VIRTUAL_WIDTH, 1920)
+        val virtualHeight = prefs.getInt(KEY_VIRTUAL_HEIGHT, 1080)
+        val scale = prefs.getFloat(KEY_SCALE, 1.0f).coerceIn(OffsetState.MIN_SCALE, OffsetState.MAX_SCALE)
+        val rawOffsetX = prefs.getFloat(KEY_OFFSET_X, 0f)
+        val rawOffsetY = prefs.getFloat(KEY_OFFSET_Y, 0f)
+
+        val validOffsets = rawOffsetX.isFinite() && rawOffsetY.isFinite()
+        val rect = if (validOffsets) {
+            InputCoordinateMapper.computeDisplayRect(
+                viewportWidth = virtualWidth,
+                viewportHeight = virtualHeight,
+                virtualWidth = virtualWidth,
+                virtualHeight = virtualHeight,
+                offsetX = rawOffsetX,
+                offsetY = rawOffsetY,
+                scale = scale,
+                fitToViewport = false
+            )
+        } else {
+            null
+        }
+        val visibleFraction = rect?.let {
+            InputCoordinateMapper.visibleFraction(it, virtualWidth, virtualHeight)
+        } ?: 0f
+
+        // Never start cold with the desktop pushed completely off-screen into black
+        val safeOffsetX: Float
+        val safeOffsetY: Float
+        if (visibleFraction < MIN_STARTUP_VISIBLE_FRACTION) {
+            safeOffsetX = 0f
+            safeOffsetY = 0f
+            if (rawOffsetX != 0f || rawOffsetY != 0f) {
+                prefs.edit()
+                    .putFloat(KEY_OFFSET_X, 0f)
+                    .putFloat(KEY_OFFSET_Y, 0f)
+                    .apply()
+            }
+        } else {
+            safeOffsetX = rawOffsetX
+            safeOffsetY = rawOffsetY
+        }
+
         return OffsetState(
-            offsetX = prefs.getFloat(KEY_OFFSET_X, 0f),
-            offsetY = prefs.getFloat(KEY_OFFSET_Y, 0f),
-            scale = prefs.getFloat(KEY_SCALE, 1.0f).coerceIn(OffsetState.MIN_SCALE, OffsetState.MAX_SCALE),
+            offsetX = safeOffsetX,
+            offsetY = safeOffsetY,
+            scale = scale,
             stepPx = prefs.getFloat(KEY_STEP_PX, 24f),
             coarseStepPx = prefs.getFloat(KEY_COARSE_STEP_PX, 96f),
             stickSpeedPxPerSec = prefs.getFloat(KEY_STICK_SPEED, 720f),
             showGuides = prefs.getBoolean(KEY_SHOW_GUIDES, true),
-            virtualWidth = prefs.getInt(KEY_VIRTUAL_WIDTH, 1920),
-            virtualHeight = prefs.getInt(KEY_VIRTUAL_HEIGHT, 1080),
+            virtualWidth = virtualWidth,
+            virtualHeight = virtualHeight,
             virtualDpi = prefs.getInt(KEY_VIRTUAL_DPI, 200),
             showSystemDecorations = prefs.getBoolean(KEY_SHOW_DECORATIONS, true),
             presets = presets
         )
+    }
+
+    /**
+     * Checks whether the current offset places the virtual desktop off-screen inside the given
+     * output viewport; if less than [MIN_STARTUP_VISIBLE_FRACTION] is visible, resets to `(0, 0)`
+     * and returns true so the UI can inform the user.
+     */
+    fun ensureVisibleForViewport(
+        viewportWidth: Int,
+        viewportHeight: Int,
+        fitToViewport: Boolean
+    ): Boolean {
+        val s = _state.value
+        val rect = InputCoordinateMapper.computeDisplayRect(
+            viewportWidth = viewportWidth,
+            viewportHeight = viewportHeight,
+            virtualWidth = s.virtualWidth,
+            virtualHeight = s.virtualHeight,
+            offsetX = s.offsetX,
+            offsetY = s.offsetY,
+            scale = s.scale,
+            fitToViewport = fitToViewport
+        )
+        if (InputCoordinateMapper.visibleFraction(rect, viewportWidth, viewportHeight) < MIN_STARTUP_VISIBLE_FRACTION) {
+            resetOffset()
+            return true
+        }
+        return false
     }
 
     fun nudge(dx: Float, dy: Float) {
@@ -237,6 +308,7 @@ class OffsetStore(context: Context) {
         private const val KEY_SHOW_DECORATIONS = "show_decorations"
         private const val KEY_FLOATING_WIDGET_X = "floating_widget_x"
         private const val KEY_FLOATING_WIDGET_Y = "floating_widget_y"
+        private const val MIN_STARTUP_VISIBLE_FRACTION = 0.10f
     }
 }
 
