@@ -34,7 +34,10 @@ internal object HiddenApiBridge {
     const val VIRTUAL_DISPLAY_FLAG_ALWAYS_UNLOCKED = 1 shl 12
     const val VIRTUAL_DISPLAY_FLAG_TOUCH_FEEDBACK_DISABLED = 1 shl 13
     const val VIRTUAL_DISPLAY_FLAG_OWN_FOCUS = 1 shl 14
+    const val VIRTUAL_DISPLAY_FLAG_DEVICE_DISPLAY_GROUP = 1 shl 15
+    const val VIRTUAL_DISPLAY_FLAG_ALLOWS_CONTENT_MODE_SWITCH = 1 shl 17
 
+    private const val API_37_ANDROID_17 = 37
     private const val INJECT_INPUT_EVENT_MODE_ASYNC = 0
 
     data class VirtualDisplayResult(
@@ -65,45 +68,78 @@ internal object HiddenApiBridge {
             0
         }
 
-        val tiers = listOf(
-            "Tier 1 (Trusted Desktop + Own Focus)" to (
-                VIRTUAL_DISPLAY_FLAG_PUBLIC or
-                    VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY or
-                    VIRTUAL_DISPLAY_FLAG_SUPPORTS_TOUCH or
-                    VIRTUAL_DISPLAY_FLAG_ROTATES_WITH_CONTENT or
-                    VIRTUAL_DISPLAY_FLAG_DESTROY_CONTENT_ON_REMOVAL or
-                    decorFlag or
-                    VIRTUAL_DISPLAY_FLAG_TRUSTED or
-                    VIRTUAL_DISPLAY_FLAG_OWN_DISPLAY_GROUP or
-                    VIRTUAL_DISPLAY_FLAG_ALWAYS_UNLOCKED or
-                    VIRTUAL_DISPLAY_FLAG_TOUCH_FEEDBACK_DISABLED or
-                    VIRTUAL_DISPLAY_FLAG_OWN_FOCUS
-                ),
-            "Tier 2 (Trusted Desktop, Default Display Group)" to (
-                VIRTUAL_DISPLAY_FLAG_PUBLIC or
-                    VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY or
-                    VIRTUAL_DISPLAY_FLAG_SUPPORTS_TOUCH or
-                    VIRTUAL_DISPLAY_FLAG_ROTATES_WITH_CONTENT or
-                    VIRTUAL_DISPLAY_FLAG_DESTROY_CONTENT_ON_REMOVAL or
-                    decorFlag or
-                    VIRTUAL_DISPLAY_FLAG_TRUSTED or
-                    VIRTUAL_DISPLAY_FLAG_ALWAYS_UNLOCKED
-                ),
-            "Tier 3 (System Decorations without Trusted Flag)" to (
-                VIRTUAL_DISPLAY_FLAG_PUBLIC or
-                    VIRTUAL_DISPLAY_FLAG_PRESENTATION or
-                    VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY or
-                    VIRTUAL_DISPLAY_FLAG_SUPPORTS_TOUCH or
-                    VIRTUAL_DISPLAY_FLAG_ROTATES_WITH_CONTENT or
-                    VIRTUAL_DISPLAY_FLAG_DESTROY_CONTENT_ON_REMOVAL or
-                    decorFlag
-                ),
-            "Tier 4 (Minimal Public Presentation Fallback)" to (
-                VIRTUAL_DISPLAY_FLAG_PUBLIC or
-                    VIRTUAL_DISPLAY_FLAG_PRESENTATION or
-                    VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY
+        val isAndroid17OrHigher = Build.VERSION.SDK_INT >= API_37_ANDROID_17 ||
+            (Build.VERSION.SDK_INT == API_37_ANDROID_17 - 1 && Build.VERSION.PREVIEW_SDK_INT > 0)
+
+        val tiers = buildList {
+            // On Android 17+, full Desktop Mode ("desk" with minimize/maximize/close window headers)
+            // requires VIRTUAL_DISPLAY_FLAG_ALLOWS_CONTENT_MODE_SWITCH. Android 17 ignores that flag
+            // if SHOULD_SHOW_SYSTEM_DECORATIONS or OWN_CONTENT_ONLY is also set; the system manages
+            // desktop system decorations automatically once content-mode switching is enabled.
+            if (isAndroid17OrHigher && showSystemDecorations) {
+                add(
+                    "Tier 0 (Android 17+ Desktop Mode — Content Mode Switch)" to (
+                        VIRTUAL_DISPLAY_FLAG_PUBLIC or
+                            VIRTUAL_DISPLAY_FLAG_PRESENTATION or
+                            VIRTUAL_DISPLAY_FLAG_SUPPORTS_TOUCH or
+                            VIRTUAL_DISPLAY_FLAG_ROTATES_WITH_CONTENT or
+                            VIRTUAL_DISPLAY_FLAG_DESTROY_CONTENT_ON_REMOVAL or
+                            VIRTUAL_DISPLAY_FLAG_ALLOWS_CONTENT_MODE_SWITCH or
+                            VIRTUAL_DISPLAY_FLAG_TRUSTED or
+                            VIRTUAL_DISPLAY_FLAG_OWN_DISPLAY_GROUP or
+                            VIRTUAL_DISPLAY_FLAG_ALWAYS_UNLOCKED or
+                            VIRTUAL_DISPLAY_FLAG_TOUCH_FEEDBACK_DISABLED or
+                            VIRTUAL_DISPLAY_FLAG_OWN_FOCUS or
+                            VIRTUAL_DISPLAY_FLAG_DEVICE_DISPLAY_GROUP
+                        )
                 )
-        )
+            }
+            add(
+                "Tier 1 (Trusted Desktop + Own Focus)" to (
+                    VIRTUAL_DISPLAY_FLAG_PUBLIC or
+                        VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY or
+                        VIRTUAL_DISPLAY_FLAG_SUPPORTS_TOUCH or
+                        VIRTUAL_DISPLAY_FLAG_ROTATES_WITH_CONTENT or
+                        VIRTUAL_DISPLAY_FLAG_DESTROY_CONTENT_ON_REMOVAL or
+                        decorFlag or
+                        VIRTUAL_DISPLAY_FLAG_TRUSTED or
+                        VIRTUAL_DISPLAY_FLAG_OWN_DISPLAY_GROUP or
+                        VIRTUAL_DISPLAY_FLAG_ALWAYS_UNLOCKED or
+                        VIRTUAL_DISPLAY_FLAG_TOUCH_FEEDBACK_DISABLED or
+                        VIRTUAL_DISPLAY_FLAG_OWN_FOCUS
+                    )
+            )
+            add(
+                "Tier 2 (Trusted Desktop, Default Display Group)" to (
+                    VIRTUAL_DISPLAY_FLAG_PUBLIC or
+                        VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY or
+                        VIRTUAL_DISPLAY_FLAG_SUPPORTS_TOUCH or
+                        VIRTUAL_DISPLAY_FLAG_ROTATES_WITH_CONTENT or
+                        VIRTUAL_DISPLAY_FLAG_DESTROY_CONTENT_ON_REMOVAL or
+                        decorFlag or
+                        VIRTUAL_DISPLAY_FLAG_TRUSTED or
+                        VIRTUAL_DISPLAY_FLAG_ALWAYS_UNLOCKED
+                    )
+            )
+            add(
+                "Tier 3 (System Decorations without Trusted Flag)" to (
+                    VIRTUAL_DISPLAY_FLAG_PUBLIC or
+                        VIRTUAL_DISPLAY_FLAG_PRESENTATION or
+                        VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY or
+                        VIRTUAL_DISPLAY_FLAG_SUPPORTS_TOUCH or
+                        VIRTUAL_DISPLAY_FLAG_ROTATES_WITH_CONTENT or
+                        VIRTUAL_DISPLAY_FLAG_DESTROY_CONTENT_ON_REMOVAL or
+                        decorFlag
+                    )
+            )
+            add(
+                "Tier 4 (Minimal Public Presentation Fallback)" to (
+                    VIRTUAL_DISPLAY_FLAG_PUBLIC or
+                        VIRTUAL_DISPLAY_FLAG_PRESENTATION or
+                        VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY
+                    )
+            )
+        }
 
         var lastError: Throwable? = null
         for ((tierName, flags) in tiers) {
