@@ -259,5 +259,30 @@ class BlinkSync3DoFController(
     companion object {
         /** VITURE Pro 2 1920x1080 over ~46° diagonal (~40.1° H) FOV ≈ 47.9 px/deg. */
         const val DEFAULT_VITURE_PRO2_PX_PER_DEG = 47.9f
+
+        /**
+         * Computes where on the current viewport the Blink Center Dot should be drawn so it marks
+         * the exact point of the currently displayed virtual screen that will land at the center
+         * of the user's vision (`viewportWidth/2, viewportHeight/2`) after a blink snap shifts
+         * the screen from `(currentOffsetX, currentOffsetY)` to `(targetOffsetX, targetOffsetY)`.
+         *
+         * Derivation: a virtual-screen point at `(u, v)` from screen center is currently drawn at
+         * `viewportCenter + (currentOffsetX + u, currentOffsetY + v)`, and after the blink will be
+         * drawn at `viewportCenter + (targetOffsetX + u, targetOffsetY + v)`. Setting the post-blink
+         * position equal to `viewportCenter` gives `(u, v) = (-targetOffsetX, -targetOffsetY)`, whose
+         * current on-screen location is `viewportCenter + (currentOffset - targetOffset)`.
+         */
+        fun computeBlinkDotPosition(
+            viewportWidth: Int,
+            viewportHeight: Int,
+            currentOffsetX: Float,
+            currentOffsetY: Float,
+            targetOffsetX: Float,
+            targetOffsetY: Float
+        ): Pair<Float, Float> {
+            val dotX = viewportWidth * 0.5f + (currentOffsetX - targetOffsetX)
+            val dotY = viewportHeight * 0.5f + (currentOffsetY - targetOffsetY)
+            return dotX to dotY
+        }
     }
 }

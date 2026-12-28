@@ -6,6 +6,7 @@ import android.opengl.GLES20
 import android.opengl.GLSurfaceView
 import android.util.Log
 import android.view.Surface
+import com.andblink.displayoffset.imu.BlinkSync3DoFController
 import com.andblink.displayoffset.imu.ImuPoseManager
 import com.andblink.displayoffset.imu.ImuSourceMode
 import com.andblink.displayoffset.input.InputCoordinateMapper
@@ -148,6 +149,7 @@ class OffsetGLRenderer(
         viewportHeight = height.coerceAtLeast(1)
         GLES20.glViewport(0, 0, viewportWidth, viewportHeight)
         Log.i(TAG, "Viewport changed: ${viewportWidth}x${viewportHeight}")
+        onRequestRender()
     }
 
     override fun onFrameAvailable(surfaceTexture: SurfaceTexture?) {
@@ -245,22 +247,38 @@ class OffsetGLRenderer(
             GLES20.glDisableVertexAttribArray(guidePosHandle)
         }
 
-        // 3. Optional Blink Center Preview Dot — shows exact screen center after a blink snap
+        // 3. Optional Blink Center Preview Dot — marks the point on the current screen that will
+        //    land in the center of the user's vision when a blink update occurs.
         val imuStatus = imuPoseManager.status.value
-        if (imuStatus.showBlinkPreviewDot &&
-            imuStatus.mode != ImuSourceMode.OFF &&
-            imuStatus.hasPreviewTarget
-        ) {
+        if (imuStatus.showBlinkPreviewDot) {
+            val hasLiveTarget = imuStatus.mode != ImuSourceMode.OFF && imuStatus.hasPreviewTarget
+            val targetX = if (hasLiveTarget) imuStatus.previewTargetX.toFloat() else state.offsetX
+            val targetY = if (hasLiveTarget) imuStatus.previewTargetY.toFloat() else state.offsetY
             drawBlinkCenterPreviewDot(
-                targetOffsetX = imuStatus.previewTargetX.toFloat(),
-                targetOffsetY = imuStatus.previewTargetY.toFloat()
+                currentOffsetX = state.offsetX,
+                currentOffsetY = state.offsetY,
+                targetOffsetX = targetX,
+                targetOffsetY = targetY,
+                imuLive = hasLiveTarget
             )
         }
     }
 
-    private fun drawBlinkCenterPreviewDot(targetOffsetX: Float, targetOffsetY: Float) {
-        val rawCenterX = viewportWidth * 0.5f + targetOffsetX
-        val rawCenterY = viewportHeight * 0.5f + targetOffsetY
+    private fun drawBlinkCenterPreviewDot(
+        currentOffsetX: Float,
+        currentOffsetY: Float,
+        targetOffsetX: Float,
+        targetOffsetY: Float,
+        imuLive: Boolean
+    ) {
+        val (rawCenterX, rawCenterY) = BlinkSync3DoFController.computeBlinkDotPosition(
+            viewportWidth = viewportWidth,
+            viewportHeight = viewportHeight,
+            currentOffsetX = currentOffsetX,
+            currentOffsetY = currentOffsetY,
+            targetOffsetX = targetOffsetX,
+            targetOffsetY = targetOffsetY
+        )
         val margin = DOT_OUTER_RADIUS_PX + 2f
         val clampedX = rawCenterX.coerceIn(margin, (viewportWidth - margin).coerceAtLeast(margin))
         val clampedY = rawCenterY.coerceIn(margin, (viewportHeight - margin).coerceAtLeast(margin))
@@ -274,11 +292,11 @@ class OffsetGLRenderer(
         // Outer dark contrast halo so dot stays crisp over both bright windows and pure black
         drawFilledCirclePx(clampedX, clampedY, DOT_OUTER_RADIUS_PX, 0.05f, 0.07f, 0.12f, 0.85f)
 
-        // Inner dot: bright emerald when on-screen, amber when clamped to viewport edge
-        if (isClampedToEdge) {
-            drawFilledCirclePx(clampedX, clampedY, DOT_INNER_RADIUS_PX, 0.98f, 0.75f, 0.14f, 0.95f)
-        } else {
-            drawFilledCirclePx(clampedX, clampedY, DOT_INNER_RADIUS_PX, 0.13f, 0.90f, 0.55f, 0.95f)
+        // Inner dot: emerald when IMU live & on-screen, amber when clamped to edge, cyan while idle/waiting
+        when {
+            !imuLive -> drawFilledCirclePx(clampedX, clampedY, DOT_INNER_RADIUS_PX, 0.22f, 0.74f, 0.97f, 0.90f)
+            isClampedToEdge -> drawFilledCirclePx(clampedX, clampedY, DOT_INNER_RADIUS_PX, 0.98f, 0.75f, 0.14f, 0.95f)
+            else -> drawFilledCirclePx(clampedX, clampedY, DOT_INNER_RADIUS_PX, 0.13f, 0.90f, 0.55f, 0.95f)
         }
 
         GLES20.glDisableVertexAttribArray(guidePosHandle)

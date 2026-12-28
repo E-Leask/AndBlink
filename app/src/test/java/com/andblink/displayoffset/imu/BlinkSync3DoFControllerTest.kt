@@ -101,4 +101,43 @@ class BlinkSync3DoFControllerTest {
         assertEquals(120, preview!!.targetOffsetX)
         assertEquals(-100, preview.targetOffsetY)
     }
+
+    @Test
+    fun blinkDotPosition_movesInLookDirectionAndCentersAfterBlink() {
+        val controller = BlinkSync3DoFController(pxPerDeg = 50f, deadbandPx = 1)
+        controller.onImuSample(1_000_000L, Quaternion.IDENTITY)
+        // Look UP (+3 deg pitch) and RIGHT (-4 deg yaw):
+        // World-anchored screen target shifts LEFT (-200 px) and DOWN (+150 px)
+        val lookUpRight = (Quaternion.fromAxisAngleDeg(0f, 1f, 0f, -4.0f) *
+            Quaternion.fromAxisAngleDeg(1f, 0f, 0f, 3.0f)).normalized()
+        controller.onImuSample(1_100_000L, lookUpRight)
+
+        val preview = controller.previewBlinkTarget()!!
+        assertEquals(-200, preview.targetOffsetX)
+        assertEquals(150, preview.targetOffsetY)
+
+        // Before blink (currentOffset = 0, 0): dot should move UP (-Y) and RIGHT (+X)
+        val (dotXBefore, dotYBefore) = BlinkSync3DoFController.computeBlinkDotPosition(
+            viewportWidth = 1920,
+            viewportHeight = 1080,
+            currentOffsetX = 0f,
+            currentOffsetY = 0f,
+            targetOffsetX = preview.targetOffsetX.toFloat(),
+            targetOffsetY = preview.targetOffsetY.toFloat()
+        )
+        assertEquals(1160f, dotXBefore, 0.01f) // 960 + 200 (right)
+        assertEquals(390f, dotYBefore, 0.01f)  // 540 - 150 (up)
+
+        // After blink (currentOffset snapped to targetOffset = -200, +150): dot centers in vision
+        val (dotXAfter, dotYAfter) = BlinkSync3DoFController.computeBlinkDotPosition(
+            viewportWidth = 1920,
+            viewportHeight = 1080,
+            currentOffsetX = preview.targetOffsetX.toFloat(),
+            currentOffsetY = preview.targetOffsetY.toFloat(),
+            targetOffsetX = preview.targetOffsetX.toFloat(),
+            targetOffsetY = preview.targetOffsetY.toFloat()
+        )
+        assertEquals(960f, dotXAfter, 0.01f)
+        assertEquals(540f, dotYAfter, 0.01f)
+    }
 }

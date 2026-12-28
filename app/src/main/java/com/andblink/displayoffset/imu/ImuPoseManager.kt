@@ -27,6 +27,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.roundToInt
 
 enum class ImuSourceMode {
@@ -89,7 +90,7 @@ class ImuPoseManager(
 
     private val usbRunning = AtomicBoolean(false)
     private var usbThread: Thread? = null
-    private var lastUiPublishMs = 0L
+    private val lastUiPublishMs = AtomicLong(0L)
     private var receiverRegistered = false
 
     private val usbReceiver = object : BroadcastReceiver() {
@@ -303,6 +304,9 @@ class ImuPoseManager(
             it.copy(
                 deltaYawDeg = result.deltaYawDeg,
                 deltaPitchDeg = result.deltaPitchDeg,
+                hasPreviewTarget = true,
+                previewTargetX = result.targetOffsetX,
+                previewTargetY = result.targetOffsetY,
                 lastSnapSummary = summary
             )
         }
@@ -539,8 +543,10 @@ class ImuPoseManager(
         } else {
             UI_PUBLISH_INTERVAL_MS
         }
-        if (!force && nowMs - lastUiPublishMs < intervalMs) return
-        lastUiPublishMs = nowMs
+        val prevMs = lastUiPublishMs.get()
+        if (!force && nowMs - prevMs < intervalMs) return
+        if (!force && !lastUiPublishMs.compareAndSet(prevMs, nowMs)) return
+        if (force) lastUiPublishMs.set(nowMs)
 
         val os = offsetStore.current
         val preview = controller.previewBlinkTarget(
