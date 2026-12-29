@@ -92,6 +92,12 @@ class ImuPoseManager(
     private var usbThread: Thread? = null
     private val lastUiPublishMs = AtomicLong(0L)
     private var receiverRegistered = false
+    @Volatile private var dashboardActive = false
+    @Volatile private var outputActive = false
+    @Volatile private var phoneSensorActive = false
+    @Volatile private var pausedInBackground = false
+
+    private fun hasActiveConsumer(): Boolean = dashboardActive || outputActive
 
     private val usbReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -100,7 +106,12 @@ class ImuPoseManager(
                     val granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
                     val device = extractUsbDevice(intent)
                     if (granted && device != null && _status.value.mode == ImuSourceMode.VITURE_USB) {
-                        startVitureUsbReader(device)
+                        if (hasActiveConsumer()) {
+                            pausedInBackground = false
+                            startVitureUsbReader(device)
+                        } else {
+                            pausedInBackground = true
+                        }
                     } else if (!granted && _status.value.mode == ImuSourceMode.VITURE_USB) {
                         _status.update {
                             it.copy(
@@ -111,7 +122,11 @@ class ImuPoseManager(
                     }
                 }
                 UsbManager.ACTION_USB_DEVICE_ATTACHED -> {
-                    if (_status.value.mode == ImuSourceMode.VITURE_USB && !usbRunning.get()) {
+                    if (_status.value.mode == ImuSourceMode.VITURE_USB &&
+                        !usbRunning.get() &&
+                        hasActiveConsumer()
+                    ) {
+                        pausedInBackground = false
                         connectVitureUsb()
                     }
                 }
@@ -174,11 +189,65 @@ class ImuPoseManager(
         }
     }
 
+    fun setDashboardActive(active: Boolean) {
+        if (dashboardActive == active) return
+        dashboardActive = active
+        syncStreamingLifecycle()
+        if (active) {
+            maybePublishTelemetry(force = true)
+        }
+    }
+
+    fun setOutputActive(active: Boolean) {
+        if (outputActive == active) return
+        outputActive = active
+        syncStreamingLifecycle()
+        if (active && _status.value.showBlinkPreviewDot) {
+            maybePublishTelemetry(force = true)
+        }
+    }
+
+    private fun syncStreamingLifecycle() {
+        val mode = _status.value.mode
+        if (mode == ImuSourceMode.OFF) {
+            pausedInBackground = false
+            return
+        }
+        if (hasActiveConsumer()) {
+            if (pausedInBackground) {
+                pausedInBackground = false
+                val cur = offsetStore.current
+                controller.clear()
+                controller.recenter(cur.offsetX.roundToInt(), cur.offsetY.roundToInt())
+                when (mode) {
+                    ImuSourceMode.VITURE_USB -> connectVitureUsb()
+                    ImuSourceMode.PHONE_SENSOR -> startPhoneImu()
+                    ImuSourceMode.OFF -> Unit
+                }
+            }
+        } else {
+            if (usbRunning.get() || phoneSensorActive) {
+                Log.i(TAG, "No active dashboard or glasses session — pausing $mode IMU in background")
+                stopAllSources()
+            }
+            pausedInBackground = true
+            _status.update {
+                it.copy(
+                    connected = false,
+                    detail = "IMU paused in background (will auto-resume)"
+                )
+            }
+        }
+    }
+
     fun setMode(mode: ImuSourceMode) {
-        if (_status.value.mode == mode && (mode == ImuSourceMode.OFF || _status.value.connected)) {
+        if (_status.value.mode == mode &&
+            (mode == ImuSourceMode.OFF || (_status.value.connected && !pausedInBackground))
+        ) {
             return
         }
         stopAllSources()
+        pausedInBackground = false
         controller.clear()
         val cur = offsetStore.current
         controller.recenter(cur.offsetX.roundToInt(), cur.offsetY.roundToInt())
@@ -205,8 +274,20 @@ class ImuPoseManager(
                     )
                 }
             }
-            ImuSourceMode.VITURE_USB -> connectVitureUsb()
-            ImuSourceMode.PHONE_SENSOR -> startPhoneImu()
+            ImuSourceMode.VITURE_USB -> {
+                if (hasActiveConsumer()) {
+                    connectVitureUsb()
+                } else {
+                    pausedInBackground = true
+                }
+            }
+            ImuSourceMode.PHONE_SENSOR -> {
+                if (hasActiveConsumer()) {
+                    startPhoneImu()
+                } else {
+                    pausedInBackground = true
+                }
+            }
         }
     }
 
@@ -315,12 +396,16 @@ class ImuPoseManager(
 
     private fun stopAllSources() {
         stopVitureUsbReader()
-        sensorManager.unregisterListener(phoneSensorListener)
+        if (phoneSensorActive) {
+            sensorManager.unregisterListener(phoneSensorListener)
+            phoneSensorActive = false
+        }
     }
 
     private fun startPhoneImu() {
         val sensor = sensorManager.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR)
         if (sensor == null) {
+            phoneSensorActive = false
             _status.update {
                 it.copy(
                     connected = false,
@@ -335,6 +420,7 @@ class ImuPoseManager(
             sensor,
             SensorManager.SENSOR_DELAY_GAME
         )
+        phoneSensorActive = ok
         _status.update {
             it.copy(
                 connected = ok,
@@ -537,8 +623,13 @@ class ImuPoseManager(
     }
 
     private fun maybePublishTelemetry(force: Boolean = false) {
+        val showDot = _status.value.showBlinkPreviewDot
+        // Skip UI/StateFlow churn when dashboard isn't visible and Blink Center Dot is off;
+        // 240 Hz samples still buffer in BlinkSync3DoFController for instant blink snaps.
+        if (!force && !dashboardActive && !showDot) return
+
         val nowMs = SystemClock.elapsedRealtime()
-        val intervalMs = if (_status.value.showBlinkPreviewDot) {
+        val intervalMs = if (showDot) {
             PREVIEW_PUBLISH_INTERVAL_MS
         } else {
             UI_PUBLISH_INTERVAL_MS

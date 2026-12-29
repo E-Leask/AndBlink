@@ -145,12 +145,14 @@ class MainActivity : AppCompatActivity() {
     override fun onStart() {
         super.onStart()
         displayManager.registerDisplayListener(displayListener, null)
+        imuPoseManager.setDashboardActive(true)
         shizukuManager.refreshState()
         refreshConnectedDisplays()
     }
 
     override fun onStop() {
         displayManager.unregisterDisplayListener(displayListener)
+        imuPoseManager.setDashboardActive(false)
         stickVx = 0f
         stickVy = 0f
         tickerRunning = false

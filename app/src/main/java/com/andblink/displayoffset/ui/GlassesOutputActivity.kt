@@ -274,17 +274,20 @@ class GlassesOutputActivity : AppCompatActivity() {
     override fun onStart() {
         super.onStart()
         enterImmersiveFullscreen()
+        (application as AndBlinkApplication).imuPoseManager.setOutputActive(true)
         glSurfaceView.onResume()
         glSurfaceView.requestFocus()
     }
 
     override fun onStop() {
+        (application as AndBlinkApplication).imuPoseManager.setOutputActive(false)
         glSurfaceView.onPause()
         super.onStop()
     }
 
     override fun onDestroy() {
         hudFadeJob?.cancel()
+        (application as AndBlinkApplication).imuPoseManager.setOutputActive(false)
         if (::glSurfaceView.isInitialized) {
             glSurfaceView.releaseRenderer()
         }
