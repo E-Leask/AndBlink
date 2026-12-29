@@ -1,6 +1,7 @@
 package com.andblink.displayoffset.ui
 
 import android.Manifest
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.hardware.display.DisplayManager
@@ -12,6 +13,8 @@ import android.view.Choreographer
 import android.view.Display
 import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.View
+import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
@@ -117,9 +120,84 @@ class MainActivity : AppCompatActivity() {
         imuPoseManager = app.imuPoseManager
         displayManager = getSystemService(DisplayManager::class.java)
 
+        setupCollapsibleSections()
         setupControls()
         observeState()
         refreshConnectedDisplays()
+    }
+
+    private fun setupCollapsibleSections() {
+        val uiPrefs = getSharedPreferences(UI_PREFS_NAME, Context.MODE_PRIVATE)
+
+        fun bindSection(
+            prefKey: String,
+            defaultCollapsed: Boolean,
+            header: View,
+            body: View,
+            chevron: TextView,
+            summary: TextView? = null
+        ) {
+            fun applyState(collapsed: Boolean) {
+                body.visibility = if (collapsed) View.GONE else View.VISIBLE
+                chevron.text = if (collapsed) "▸" else "▾"
+                summary?.visibility = if (collapsed) View.VISIBLE else View.GONE
+            }
+
+            var collapsed = uiPrefs.getBoolean(prefKey, defaultCollapsed)
+            applyState(collapsed)
+            header.setOnClickListener {
+                collapsed = !collapsed
+                applyState(collapsed)
+                uiPrefs.edit().putBoolean(prefKey, collapsed).apply()
+            }
+        }
+
+        bindSection(
+            prefKey = "collapsed_shizuku",
+            defaultCollapsed = false,
+            header = binding.headerShizuku,
+            body = binding.bodyShizuku,
+            chevron = binding.chevronShizuku,
+            summary = binding.txtSummaryShizuku
+        )
+        bindSection(
+            prefKey = "collapsed_display",
+            defaultCollapsed = false,
+            header = binding.headerDisplay,
+            body = binding.bodyDisplay,
+            chevron = binding.chevronDisplay,
+            summary = binding.txtSummaryDisplay
+        )
+        bindSection(
+            prefKey = "collapsed_offset",
+            defaultCollapsed = false,
+            header = binding.headerOffset,
+            body = binding.bodyOffset,
+            chevron = binding.chevronOffset,
+            summary = binding.txtSummaryOffset
+        )
+        bindSection(
+            prefKey = "collapsed_blink_sync",
+            defaultCollapsed = false,
+            header = binding.headerBlinkSync,
+            body = binding.bodyBlinkSync,
+            chevron = binding.chevronBlinkSync,
+            summary = binding.txtSummaryBlinkSync
+        )
+        bindSection(
+            prefKey = "collapsed_launch",
+            defaultCollapsed = false,
+            header = binding.headerLaunch,
+            body = binding.bodyLaunch,
+            chevron = binding.chevronLaunch
+        )
+        bindSection(
+            prefKey = "collapsed_shortcuts",
+            defaultCollapsed = true,
+            header = binding.headerShortcuts,
+            body = binding.bodyShortcuts,
+            chevron = binding.chevronShortcuts
+        )
     }
 
     private fun applySystemBarInsets() {
@@ -357,6 +435,13 @@ class MainActivity : AppCompatActivity() {
                             ShizukuConnectionState.NOT_RUNNING -> R.color.accent_red
                         }
                         binding.txtShizukuStatus.setTextColor(ContextCompat.getColor(this@MainActivity, colorRes))
+                        binding.txtSummaryShizuku.text = when (status.connectionState) {
+                            ShizukuConnectionState.CONNECTED -> "Connected ✓"
+                            ShizukuConnectionState.BINDING -> "Connecting…"
+                            ShizukuConnectionState.PERMISSION_REQUIRED -> "Needs perm"
+                            ShizukuConnectionState.NOT_RUNNING -> "Offline"
+                        }
+                        binding.txtSummaryShizuku.setTextColor(ContextCompat.getColor(this@MainActivity, colorRes))
 
                         when (status.connectionState) {
                             ShizukuConnectionState.NOT_RUNNING -> {
@@ -388,6 +473,13 @@ class MainActivity : AppCompatActivity() {
                         syncResolutionUi(s.virtualWidth, s.virtualHeight, s.virtualDpi)
                         binding.txtOffsetReadout.text =
                             "X: ${s.offsetX.toInt()} px   Y: ${s.offsetY.toInt()} px   Scale: ${(s.scale * 100).toInt()}%"
+                        binding.txtSummaryOffset.text =
+                            "X:${s.offsetX.toInt()} Y:${s.offsetY.toInt()} ${(s.scale * 100).toInt()}%"
+                        binding.txtSummaryDisplay.text = if (s.activeVirtualDisplayId >= 0) {
+                            "Active #${s.activeVirtualDisplayId} • ${s.virtualWidth}×${s.virtualHeight}"
+                        } else {
+                            "Inactive • ${s.virtualWidth}×${s.virtualHeight}"
+                        }
                         binding.txtModeFlags.text =
                             "Offset-Lock: ${if (s.offsetLockMode) "ON (panning)" else "OFF (pass-through)"}  |  Guides: ${if (s.showGuides) "ON" else "OFF"}"
                         binding.btnToggleFloatingWidget.text = if (s.floatingWidgetVisible) {
@@ -418,6 +510,12 @@ class MainActivity : AppCompatActivity() {
                             else -> R.color.accent_amber
                         }
                         binding.txtImuStatus.setTextColor(ContextCompat.getColor(this@MainActivity, imuColor))
+                        binding.txtSummaryBlinkSync.text = when (imu.mode) {
+                            ImuSourceMode.OFF -> "Off"
+                            ImuSourceMode.VITURE_USB -> if (imu.connected) "VITURE ✓" else "VITURE…"
+                            ImuSourceMode.PHONE_SENSOR -> if (imu.connected) "Phone ✓" else "Phone…"
+                        }
+                        binding.txtSummaryBlinkSync.setTextColor(ContextCompat.getColor(this@MainActivity, imuColor))
                         binding.txtImuTelemetry.text = String.format(
                             Locale.US,
                             "ΔYaw: %+.1f°   ΔPitch: %+.1f°   Samples: %d   Gain: %.0f px/°",
@@ -819,6 +917,7 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         private const val REQUEST_POST_NOTIFICATIONS = 2001
+        private const val UI_PREFS_NAME = "andblink_ui_prefs"
     }
 }
 
